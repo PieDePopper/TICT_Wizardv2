@@ -1,10 +1,6 @@
 ﻿
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Configuration;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.VisualStudio.Extensibility;
-using TICT_Wizardv2.Data;
-using System.IO;
 
 namespace TICT_Wizardv2
 {
@@ -25,23 +21,6 @@ namespace TICT_Wizardv2
             IServiceCollection serviceCollection)
         {
             base.InitializeServices(serviceCollection);
-
-            // Configuration laden uit appsettings.json
-            var configuration = new ConfigurationBuilder()
-                .AddJsonFile(
-                    Path.Combine(
-                        AppContext.BaseDirectory,
-                        "appsettings.json"),
-                    optional: false,
-                    reloadOnChange: false)
-                .Build();
-
-            // Databasecontext registreren
-            serviceCollection.AddDbContext<ApplicationDbContext>(
-                options =>
-                    options.UseSqlServer(
-                        configuration.GetConnectionString(
-                            "DefaultConnection")));
         }
     }
 }
