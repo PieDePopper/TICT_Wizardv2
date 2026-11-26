@@ -1,3 +1,5 @@
 <Solution>
-  <Project Path="TICT_Wizardv2/TICT_Wizardv2.csproj" />
+  <Project Path="TICT_Wizardv2/TICT_Wizardv2.csproj">
+    <Deploy Solution="Debug|*" />
+  </Project>
 </Solution>
