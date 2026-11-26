@@ -1,0 +1,38 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
+using TICT_Wizardv2.Models;
+using TICT_Wizardv2.Services.AIService;
+
+namespace TICT_Wizardv2.Services.ChatService
+{
+    internal class ChatService
+    {
+        private readonly IAIService _aiService;
+
+        public ChatService(IAIService aiService)
+        {
+            _aiService = aiService;
+        }
+
+        public async Task<Answer> SendQuestionAsync(
+            Question question,
+            CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(question.Value))
+                throw new ArgumentException("Question cannot be empty.");
+
+            if (question.Id == Guid.Empty)
+                question.Id = Guid.NewGuid();
+
+            var answer = await _aiService.GenerateAnswerAsync(
+                question,
+                cancellationToken);
+
+            question.Answer = answer;
+            answer.Question = question;
+
+            return answer;
+        }
+    }
+}
