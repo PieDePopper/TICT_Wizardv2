@@ -9,11 +9,12 @@ namespace TICT_Wizardv2.Models
     public class Project
     {
         public Guid Id { get; set; }
-        public Guid ConversationId { get; set; }
+        public string Title { get; set; }
         public string FilePath { get; set; }
         public DateTime UploadedAt { get; set; } = DateTime.Now;
 
         // relations
-        public Conversation Conversation { get; set; }
+        public ICollection<Conversation> Conversations { get; set; } = new List<Conversation>();
+
     }
 }

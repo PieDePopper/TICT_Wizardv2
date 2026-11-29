@@ -4,7 +4,9 @@ using FaissMask;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
 using TICT_Wizardv2.Models;
 using UglyToad.PdfPig;
@@ -13,7 +15,16 @@ namespace TICT_Wizardv2.Services.EmbeddingService
 {
     public class EmbeddingService : IEmbeddingService
     {
+        private const uint LoadLibrarySearchDefaultDirs = 0x00001000;
+        private static readonly object NativeLibraryLock = new();
+        private static IntPtr _nativeDirectoryCookie;
         private readonly ILogger<EmbeddingService> _logger;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetDefaultDllDirectories(uint directoryFlags);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr AddDllDirectory(string newDirectory);
 
         /// <summary>
         /// Initializes the embedding service with a logger.
@@ -22,6 +33,41 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         public EmbeddingService(ILogger<EmbeddingService> logger)
         {
             _logger = logger;
+            ConfigureNativeLibrarySearchPath();
+        }
+
+        private static void ConfigureNativeLibrarySearchPath()
+        {
+            lock (NativeLibraryLock)
+            {
+                if (_nativeDirectoryCookie != IntPtr.Zero)
+                    return;
+
+                var runtimeIdentifier = RuntimeInformation.ProcessArchitecture switch
+                {
+                    Architecture.X64 => "win-x64",
+                    Architecture.Arm64 => "win-arm64",
+                    _ => throw new PlatformNotSupportedException(
+                        $"FAISS is not packaged for {RuntimeInformation.ProcessArchitecture}.")
+                };
+                var assemblyDirectory = Path.GetDirectoryName(typeof(EmbeddingService).Assembly.Location)
+                    ?? throw new InvalidOperationException("Unable to locate the embedding service assembly.");
+                var nativeDirectory = Path.Combine(assemblyDirectory, "runtimes", runtimeIdentifier, "native");
+
+                if (!File.Exists(Path.Combine(nativeDirectory, "faiss.dll")))
+                    nativeDirectory = assemblyDirectory;
+
+                if (!File.Exists(Path.Combine(nativeDirectory, "faiss.dll")))
+                    throw new DirectoryNotFoundException(
+                        $"FAISS native libraries were not found in '{nativeDirectory}' or the runtime-specific folder.");
+
+                if (!SetDefaultDllDirectories(LoadLibrarySearchDefaultDirs))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+
+                _nativeDirectoryCookie = AddDllDirectory(nativeDirectory);
+                if (_nativeDirectoryCookie == IntPtr.Zero)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
         }
 
         #region File Handling
@@ -272,34 +318,75 @@ namespace TICT_Wizardv2.Services.EmbeddingService
             return process_file(filePath);
         }
 
-        public async Task<string> SaveEmbeddingsAsync(string text, string type, Guid assessmentId)
+        public async Task<string> SaveEmbeddingsAsync(
+            string text,
+            string outputDirectory,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // 1. Maak chunks van de projecttekst
             var metadata = assemble_chunk_metadata_from_text(text);
-            if (metadata == null || metadata.Count == 0) return string.Empty;
 
+            if (metadata.Count == 0)
+                return string.Empty;
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // 2. Genereer embeddings
             var (bundle, idToMetadata, embeddings) = embed_chunks(metadata);
-            if (embeddings == null || embeddings.Length == 0) return string.Empty;
 
-            string folder = Path.Combine("Metadata", type, assessmentId.ToString());
-            Directory.CreateDirectory(folder);
+            if (embeddings == null || embeddings.Length == 0)
+                return string.Empty;
 
-            string embeddingsPath = Path.Combine(folder, "index_embeddings.bin");
-            using (var ms = new MemoryStream())
-            using (var bw = new BinaryWriter(ms))
+            try
             {
-                foreach (var vec in embeddings)
-                    foreach (var f in vec)
-                        bw.Write(f);
+                // 3. Maak de outputdirectory
+                Directory.CreateDirectory(outputDirectory);
 
-                await File.WriteAllBytesAsync(embeddingsPath, ms.ToArray());
+                // 4. Sla embeddings op
+                string embeddingsPath = Path.Combine(
+                    outputDirectory,
+                    "index_embeddings.bin"
+                );
+
+                using (var ms = new MemoryStream())
+                using (var bw = new BinaryWriter(ms))
+                {
+                    foreach (var vector in embeddings)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        foreach (var value in vector)
+                            bw.Write(value);
+                    }
+
+                    await File.WriteAllBytesAsync(
+                        embeddingsPath,
+                        ms.ToArray(),
+                        cancellationToken
+                    );
+                }
+
+                // 5. Sla metadata op
+                string metadataPath = Path.Combine(
+                    outputDirectory,
+                    "index_metadata.json"
+                );
+
+                await File.WriteAllTextAsync(
+                    metadataPath,
+                    System.Text.Json.JsonSerializer.Serialize(idToMetadata),
+                    cancellationToken
+                );
+
+                return outputDirectory;
             }
-
-            string metadataPath = Path.Combine(folder, "index_metadata.json");
-            await File.WriteAllTextAsync(metadataPath, System.Text.Json.JsonSerializer.Serialize(idToMetadata));
-
-            bundle?.Dispose();
-
-            return folder;
+            finally
+            {
+                // 6. Ruim de tijdelijke FAISS-index op
+                bundle?.Dispose();
+            }
         }
 
         #endregion

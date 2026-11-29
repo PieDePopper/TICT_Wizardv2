@@ -35,6 +35,10 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         string ExtractText(string filePath);
 
         /// <summary>Processes embeddings from text and saves them to disk under Metadata/{type}/{assessmentId}. Returns the folder path.</summary>
-        Task<string> SaveEmbeddingsAsync(string text, string type, Guid assessmentId);
+        Task<string> SaveEmbeddingsAsync(
+            string text,
+            string outputDirectory,
+            CancellationToken cancellationToken = default
+        );
     }
 }

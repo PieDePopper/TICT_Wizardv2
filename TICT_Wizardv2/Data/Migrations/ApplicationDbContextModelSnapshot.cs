@@ -52,6 +52,12 @@ namespace TICT_Wizardv2.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("KnowledgebaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -60,6 +66,10 @@ namespace TICT_Wizardv2.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("KnowledgebaseId");
+
+                    b.HasIndex("ProjectId");
 
                     b.HasIndex("UserId");
 
@@ -95,9 +105,6 @@ namespace TICT_Wizardv2.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<Guid>("ConversationId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.Property<string>("FilePath")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -106,9 +113,6 @@ namespace TICT_Wizardv2.Migrations
                         .HasColumnType("datetime2");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("ConversationId")
-                        .IsUnique();
 
                     b.ToTable("Knowledgebases");
                 });
@@ -119,10 +123,11 @@ namespace TICT_Wizardv2.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<Guid>("ConversationId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Title")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
@@ -130,8 +135,6 @@ namespace TICT_Wizardv2.Migrations
                         .HasColumnType("datetime2");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("ConversationId");
 
                     b.ToTable("Projects");
                 });
@@ -202,11 +205,27 @@ namespace TICT_Wizardv2.Migrations
 
             modelBuilder.Entity("TICT_Wizardv2.Models.Conversation", b =>
                 {
+                    b.HasOne("TICT_Wizardv2.Models.Knowledgebase", "Knowledgebase")
+                        .WithMany("Conversations")
+                        .HasForeignKey("KnowledgebaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TICT_Wizardv2.Models.Project", "Project")
+                        .WithMany("Conversations")
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
                     b.HasOne("TICT_Wizardv2.Models.User", "User")
                         .WithMany("Conversations")
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Knowledgebase");
+
+                    b.Navigation("Project");
 
                     b.Navigation("User");
                 });
@@ -215,28 +234,6 @@ namespace TICT_Wizardv2.Migrations
                 {
                     b.HasOne("TICT_Wizardv2.Models.Conversation", "Conversation")
                         .WithMany("Feedbacks")
-                        .HasForeignKey("ConversationId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Conversation");
-                });
-
-            modelBuilder.Entity("TICT_Wizardv2.Models.Knowledgebase", b =>
-                {
-                    b.HasOne("TICT_Wizardv2.Models.Conversation", "Conversation")
-                        .WithOne("Knowledgebase")
-                        .HasForeignKey("TICT_Wizardv2.Models.Knowledgebase", "ConversationId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Conversation");
-                });
-
-            modelBuilder.Entity("TICT_Wizardv2.Models.Project", b =>
-                {
-                    b.HasOne("TICT_Wizardv2.Models.Conversation", "Conversation")
-                        .WithMany("Projects")
                         .HasForeignKey("ConversationId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -259,11 +256,17 @@ namespace TICT_Wizardv2.Migrations
                 {
                     b.Navigation("Feedbacks");
 
-                    b.Navigation("Knowledgebase");
-
-                    b.Navigation("Projects");
-
                     b.Navigation("Questions");
+                });
+
+            modelBuilder.Entity("TICT_Wizardv2.Models.Knowledgebase", b =>
+                {
+                    b.Navigation("Conversations");
+                });
+
+            modelBuilder.Entity("TICT_Wizardv2.Models.Project", b =>
+                {
+                    b.Navigation("Conversations");
                 });
 
             modelBuilder.Entity("TICT_Wizardv2.Models.Question", b =>
