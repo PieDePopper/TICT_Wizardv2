@@ -8,6 +8,7 @@ using TICT_Wizardv2.Services.EmbeddingService;
 using TICT_Wizardv2.Services.ProjectService;
 using TICT_Wizardv2.Views;
 using TICT_Wizardv2.Data;
+using TICT_Wizardv2.Workers;
 
 namespace TICT_Wizardv2.Commands
 {
@@ -15,6 +16,8 @@ namespace TICT_Wizardv2.Commands
     public class ChatToolWindow : ToolWindow
     {
         private ChatWindow? content;
+        private ApplicationDbContext? dbContext;
+        private BackGroundWorker? backgroundWorker;
 
         public ChatToolWindow()
         {
@@ -29,7 +32,7 @@ namespace TICT_Wizardv2.Commands
         public override Task InitializeAsync(
             CancellationToken cancellationToken)
         {
-
+            cancellationToken.ThrowIfCancellationRequested();
             var options =
                 new DbContextOptionsBuilder<ApplicationDbContext>()
                     .UseSqlServer(
@@ -39,7 +42,7 @@ namespace TICT_Wizardv2.Commands
                         "TrustServerCertificate=True;")
                     .Options;
 
-            var dbContext = new ApplicationDbContext(options);
+            dbContext = new ApplicationDbContext(options);
 
             var provider = dbContext.Database.ProviderName;
 
@@ -49,14 +52,18 @@ namespace TICT_Wizardv2.Commands
                     $"Verkeerde databaseprovider: {provider ?? "null"}");
             }
 
+            var embeddingService = new EmbeddingService(
+                NullLogger<EmbeddingService>.Instance);
+
             content = new ChatWindow(
-                new ProjectService(
-                    Extensibility,
-                    new EmbeddingService(
-                        NullLogger<EmbeddingService>.Instance),
-                    dbContext
-                )
-            );
+                new ProjectService(Extensibility, embeddingService, dbContext));
+
+            var workerDbContext = new ApplicationDbContext(options);
+            backgroundWorker = new BackGroundWorker(
+                new ProjectService(Extensibility, embeddingService, workerDbContext),
+                workerDbContext,
+                NullLogger<BackGroundWorker>.Instance);
+            backgroundWorker.Start();
 
             return Task.CompletedTask;
         }
@@ -73,7 +80,9 @@ namespace TICT_Wizardv2.Commands
         {
             if (disposing)
             {
+                backgroundWorker?.Dispose();
                 content?.Dispose();
+                dbContext?.Dispose();
             }
 
             base.Dispose(disposing);

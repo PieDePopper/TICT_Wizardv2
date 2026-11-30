@@ -31,7 +31,7 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         /// <summary>Creates a Faiss index from chunk metadata and returns the index bundle, metadata map and embeddings.</summary>
         (FaissIndexBundle bundle, Dictionary<long, Metadata> idToMetadata, float[][] embeddings) embed_chunks(List<Metadata> chunksMetadata);
 
-        /// <summary>Extracts text from a file or ZIP archive.</summary>
+        /// <summary>Extracts text from a supported file, directory, or ZIP archive. Supported files include TXT, JSON, PDF, and DOCX.</summary>
         string ExtractText(string filePath);
 
         /// <summary>Processes embeddings from text and saves them to disk under Metadata/{type}/{assessmentId}. Returns the folder path.</summary>

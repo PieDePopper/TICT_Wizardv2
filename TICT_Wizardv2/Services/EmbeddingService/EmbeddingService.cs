@@ -8,6 +8,7 @@ using System.ComponentModel;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using TICT_Wizardv2.Models;
 using UglyToad.PdfPig;
 
@@ -87,10 +88,9 @@ namespace TICT_Wizardv2.Services.EmbeddingService
 
             string directoryName = Path.GetFileNameWithoutExtension(zip_path);
             string parent = Path.GetDirectoryName(zip_path) ?? Directory.GetCurrentDirectory();
-            string extractDir = Path.Combine(parent, directoryName);
-
-            if (Directory.Exists(extractDir))
-                Directory.Delete(extractDir, recursive: true);
+            string extractDir = Path.Combine(
+                parent,
+                $"{directoryName}_extracted_{Guid.NewGuid():N}");
 
             Directory.CreateDirectory(extractDir);
             ZipFile.ExtractToDirectory(zip_path, extractDir);
@@ -115,19 +115,27 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         }
 
         /// <summary>
-        /// Extracts text from a file based on its extension (.txt, .pdf, .docx).
+        /// Extracts text from a file based on its extension (.txt, .json, .pdf, .docx).
         /// </summary>
         /// <param name="file_path">The path to the file.</param>
         /// <returns>The extracted text content.</returns>
         public string process_file(string file_path)
         {
-            var ext = Path.GetExtension(file_path);
+            var ext = Path.GetExtension(file_path).ToLowerInvariant();
             var text = "";
 
             if (ext == ".txt")
             {
                 text = File.ReadAllText(file_path);
                 _logger.LogInformation("Extracted text from {file_path}", file_path);
+            }
+            else if (ext == ".json")
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(file_path));
+                text = JsonSerializer.Serialize(
+                    document.RootElement,
+                    new JsonSerializerOptions { WriteIndented = true });
+                _logger.LogInformation("Extracted JSON from {file_path}", file_path);
             }
             else if (ext == ".pdf")
             {
@@ -306,16 +314,42 @@ namespace TICT_Wizardv2.Services.EmbeddingService
 
         public string ExtractText(string filePath)
         {
-            string extension = Path.GetExtension(filePath).ToLower();
+            if (Directory.Exists(filePath))
+                return ExtractTextFromFiles(list_files(filePath));
+
+            if (!File.Exists(filePath))
+                throw new FileNotFoundException("File or directory not found.", filePath);
+
+            string extension = Path.GetExtension(filePath).ToLowerInvariant();
 
             if (extension == ".zip")
-            {
-                var directory = extract_zip(filePath);
-                var files = list_files(directory);
-                return string.Concat(files.Select(f => process_file(f) + Environment.NewLine));
-            }
+                return ExtractTextFromZip(filePath);
 
             return process_file(filePath);
+        }
+
+        private string ExtractTextFromZip(string zipPath)
+        {
+            var extractionDirectory = extract_zip(zipPath);
+            try
+            {
+                return ExtractTextFromFiles(list_files(extractionDirectory));
+            }
+            finally
+            {
+                Directory.Delete(extractionDirectory, recursive: true);
+            }
+        }
+
+        private string ExtractTextFromFiles(IEnumerable<string> filePaths)
+        {
+            return string.Join(
+                Environment.NewLine + Environment.NewLine,
+                filePaths.Select(filePath =>
+                    $"FILE: {Path.GetFileName(filePath)}{Environment.NewLine}" +
+                    (Path.GetExtension(filePath).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+                        ? ExtractTextFromZip(filePath)
+                        : process_file(filePath))));
         }
 
         public async Task<string> SaveEmbeddingsAsync(

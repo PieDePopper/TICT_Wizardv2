@@ -7,5 +7,6 @@ namespace TICT_Wizardv2.Services.ProjectService
     public interface IProjectService
     {
         Task<string> ReadSolutionAsync(CancellationToken cancellationToken = default);
+        Task<string> ReadKnowledgebaseAsync(CancellationToken cancellationToken = default);
     }
 }

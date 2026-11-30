@@ -1,4 +1,5 @@
-﻿using Microsoft.VisualStudio.Extensibility;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.VisualStudio.Extensibility;
 using Microsoft.VisualStudio.ProjectSystem.Query;
 using TICT_Wizardv2.Services.EmbeddingService;
 using TICT_Wizardv2.Data;
@@ -22,19 +23,12 @@ namespace TICT_Wizardv2.Services.ProjectService
         public async Task<string> ReadSolutionAsync(CancellationToken cancellationToken = default)
         {
             var workspaces = _extensibility.Workspaces();
-            var solutions = await workspaces.QuerySolutionAsync(
-                solution => solution.With(solution => solution.Path),
-                cancellationToken);
-            var solutionPath = solutions.FirstOrDefault()?.Path;
-
-            if (string.IsNullOrEmpty(solutionPath))
-                throw new InvalidOperationException("No solution is currently open.");
-
             var projects = await workspaces.QueryProjectsAsync(
                 project => project
                     .With(project => project.Name)
                     .With(project => project.Files.With(file => file.Path)),
                 cancellationToken);
+            var solutionPath = await GetSolutionPathAsync(cancellationToken);
 
             var result = new StringBuilder();
             result.AppendLine($"Solution: {solutionPath}");
@@ -57,12 +51,11 @@ namespace TICT_Wizardv2.Services.ProjectService
                 }
             }
 
-            var extensionDirectory = Path.GetDirectoryName(
-                typeof(ProjectService).Assembly.Location
-            );
-
+            var solutionDirectory = Path.GetDirectoryName(solutionPath)
+                ?? throw new InvalidOperationException(
+                    "The open solution directory could not be determined.");
             var projectMetadataDirectory = Path.Combine(
-                extensionDirectory!,
+                solutionDirectory,
                 "MetaData",
                 "Projects"
             );
@@ -100,14 +93,11 @@ namespace TICT_Wizardv2.Services.ProjectService
                     "Er is geen tekst gevonden om te embedden.");
 
             // 2. Maak een aparte map voor deze solution
-            var extensionDirectory = Path.GetDirectoryName(
-                typeof(ProjectService).Assembly.Location
-            )!;
-
+            var projectMetadataDirectory = Path.GetDirectoryName(filePath)
+                ?? throw new InvalidOperationException(
+                    "The project metadata directory could not be determined.");
             var embeddingDirectory = Path.Combine(
-                extensionDirectory,
-                "MetaData",
-                "Projects",
+                projectMetadataDirectory,
                 solutionName
             );
 
@@ -118,15 +108,15 @@ namespace TICT_Wizardv2.Services.ProjectService
                 cancellationToken
             );
 
-            if (_dbContext.Projects.Any(p => p.Title == solutionName))
+            var project = await _dbContext.Projects
+                .FirstOrDefaultAsync(
+                    item => item.Title == solutionName,
+                    cancellationToken);
+
+            if (project is not null)
             {
-                _dbContext.Projects.Update(new Models.Project
-                {
-                    Id = _dbContext.Projects.First(p => p.Title == solutionName).Id,
-                    Title = solutionName,
-                    FilePath = embeddingPath,
-                    UploadedAt = DateTime.Now
-                });
+                project.FilePath = embeddingPath;
+                project.UploadedAt = DateTime.Now;
             }
             else
             {
@@ -141,6 +131,103 @@ namespace TICT_Wizardv2.Services.ProjectService
 
             await _dbContext.SaveChangesAsync(cancellationToken);
 
+            return embeddingPath;
+        }
+
+        private async Task<string> GetSolutionPathAsync(CancellationToken cancellationToken)
+        {
+            var workspaces = _extensibility.Workspaces();
+            var solutions = await workspaces.QuerySolutionAsync(
+                solution => solution.With(solution => solution.Path),
+                cancellationToken);
+            var solutionPath = solutions.FirstOrDefault()?.Path;
+            if (!string.IsNullOrWhiteSpace(solutionPath))
+                return solutionPath;
+
+            var projects = await workspaces.QueryProjectsAsync(
+                project => project
+                    .With(project => project.Path)
+                    .With(project => project.Files.With(file => file.Path)),
+                cancellationToken);
+
+            foreach (var projectPath in projects
+                .Select(project => project.Path)
+                .Where(path => !string.IsNullOrWhiteSpace(path)))
+            {
+                var directory = Directory.Exists(projectPath)
+                    ? projectPath
+                    : Path.GetDirectoryName(projectPath);
+
+                while (!string.IsNullOrEmpty(directory))
+                {
+                    var solutionFile = Directory
+                        .EnumerateFiles(directory, "*.slnx", SearchOption.TopDirectoryOnly)
+                        .Concat(Directory.EnumerateFiles(directory, "*.sln", SearchOption.TopDirectoryOnly))
+                        .FirstOrDefault();
+
+                    if (solutionFile is not null)
+                        return solutionFile;
+
+                    directory = Directory.GetParent(directory)?.FullName;
+                }
+            }
+
+            throw new InvalidOperationException(
+                "Visual Studio did not provide a solution path, and no .sln or .slnx file was found above the loaded project paths.");
+        }
+
+        public async Task<string> ReadKnowledgebaseAsync(CancellationToken cancellationToken = default)
+        {
+            var knowledgebaseDirectory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "source",
+                "repos",
+                "TICT_Wizardv2",
+                "TICT_Wizardv2",
+                "MetaData",
+                "KB");
+            var uploadDirectory = Path.Combine(knowledgebaseDirectory, "Upload");
+            var embeddingDirectory = Path.Combine(knowledgebaseDirectory, "Embedded");
+
+            if (!Directory.Exists(uploadDirectory))
+                throw new DirectoryNotFoundException(
+                    $"Knowledgebase upload directory was not found: {uploadDirectory}");
+
+            Directory.CreateDirectory(embeddingDirectory);
+
+            var text = _embeddingService.ExtractText(uploadDirectory);
+            if (string.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException(
+                    $"No supported documents were found in the upload directory: {uploadDirectory}");
+
+            var embeddingPath = await _embeddingService.SaveEmbeddingsAsync(
+                text,
+                embeddingDirectory,
+                cancellationToken
+            );
+
+            var knowledgebase = await _dbContext.Knowledgebases
+                .FirstOrDefaultAsync(
+                    item => item.FilePath == embeddingPath,
+                    cancellationToken);
+
+            if (knowledgebase is not null)
+            {
+                knowledgebase.FilePath = embeddingPath;
+                knowledgebase.UploadedAt = DateTime.Now;
+            }
+            else
+            {
+                _dbContext.Knowledgebases.Add(new Models.Knowledgebase
+                {
+                    Id = Guid.NewGuid(),
+                    FilePath = embeddingPath,
+                    Title = Path.GetFileName(uploadDirectory),
+                    UploadedAt = DateTime.Now
+                });
+            }
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
             return embeddingPath;
         }
     }

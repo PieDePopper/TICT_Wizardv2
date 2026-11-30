@@ -43,8 +43,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-	  <Folder Include="MetaData\Embedded\" />
-	  <Folder Include="MetaData\Uploads\" />
+	  <Folder Include="MetaData\KB\Embedded\" />
 	</ItemGroup>
 	
 </Project>
