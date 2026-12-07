@@ -1,6 +1,8 @@
 ﻿using System.Runtime.Serialization;
 using Microsoft.VisualStudio.Extensibility.UI;
+using TICT_Wizardv2.Services.ChatService;
 using TICT_Wizardv2.Services.ProjectService;
+using TICT_Wizardv2.Workers;
 
 namespace TICT_Wizardv2.Models.ViewModels
 {
@@ -8,29 +10,187 @@ namespace TICT_Wizardv2.Models.ViewModels
     internal class ChatViewModel : NotifyPropertyChangedObject
     {
         private readonly IProjectService _projectService;
-        private string _status = "Ask me anything about your code or project.";
+        private readonly IChatService _chatService;
+        private readonly BackGroundWorker _backgroundWorker;
+        private string _status = "Project en kennisbank worden in de achtergrond geïndexeerd.";
+        private string _message = string.Empty;
+        private string _chatHistory = string.Empty;
+        private string _chatDisplayText = "Nog geen berichten. Stel een vraag om te beginnen.";
+        private bool _isSending;
+        private bool _isIndexing;
+        private bool _canSend;
+        private bool _canReindex = true;
+        private bool _isInputEnabled = true;
 
-        public ChatViewModel(IProjectService projectService)
+        public ChatViewModel(
+            IProjectService projectService,
+            IChatService chatService,
+            BackGroundWorker backgroundWorker)
         {
             _projectService = projectService;
-            ReadSolutionCommand = new AsyncCommand(async (parameter, context, cancellationToken) =>
-            {
-                Status = "Solution lezen...";
+            _chatService = chatService;
+            _backgroundWorker = backgroundWorker;
 
+            ReindexCommand = new AsyncCommand(async (parameter, context, cancellationToken) =>
+            {
+                if (_isIndexing)
+                    return;
+
+                IsIndexing = true;
+                Status = "Project en kennisbank worden geïndexeerd...";
                 try
                 {
-                    var outputPath = await _projectService.ReadSolutionAsync(cancellationToken);
-                    Status = $"Solution opgeslagen in: {outputPath}";
+                    await _backgroundWorker.ReindexNowAsync(cancellationToken);
+                    Status = "Indexeren voltooid.";
                 }
                 catch (Exception exception)
                 {
-                    Status = $"Solution lezen mislukt: {exception.Message}";
+                    Status = $"Indexeren mislukt: {exception.Message}";
+                }
+                finally
+                {
+                    IsIndexing = false;
+                }
+            });
+
+            ClearChatCommand = new AsyncCommand((parameter, context, cancellationToken) =>
+            {
+                ChatHistory = string.Empty;
+                ChatDisplayText = "Nog geen berichten. Stel een vraag om te beginnen.";
+                Status = "Nieuw gesprek gestart.";
+                return Task.CompletedTask;
+            });
+
+            SendMessageCommand = new AsyncCommand(async (parameter, context, cancellationToken) =>
+            {
+                var userMessage = Message.Trim();
+                if (string.IsNullOrWhiteSpace(userMessage) || _isSending)
+                    return;
+
+                IsSending = true;
+                var previousChatHistory = ChatHistory;
+                Message = string.Empty;
+                AppendChatLine($"U: {userMessage}");
+                Status = "Relevante project- en kennisbankgegevens zoeken...";
+
+                try
+                {
+                    var relevantContext = await _projectService.GetRelevantContextAsync(
+                        userMessage,
+                        cancellationToken);
+                    var answer = await _chatService.SendQuestionAsync(
+                        new Question { Id = Guid.NewGuid(), Value = userMessage },
+                        relevantContext,
+                        previousChatHistory,
+                        cancellationToken);
+                    AppendChatLine($"TICT: {answer.Value}");
+                    Status = "Klaar voor een nieuwe vraag.";
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    Message = userMessage;
+                    Status = "Bericht geannuleerd.";
+                }
+                catch (Exception exception)
+                {
+                    AppendChatLine($"TICT: Error: {exception.Message}");
+                    Message = userMessage;
+                    Status = "Bericht kon niet worden verzonden.";
+                }
+                finally
+                {
+                    IsSending = false;
                 }
             });
         }
 
+        private void AppendChatLine(string line)
+        {
+            ChatHistory = string.IsNullOrEmpty(ChatHistory)
+                ? line
+                : $"{ChatHistory}{Environment.NewLine}{Environment.NewLine}{line}";
+            ChatDisplayText = ChatHistory;
+        }
+
         [DataMember]
-        public AsyncCommand ReadSolutionCommand { get; }
+        public AsyncCommand ReindexCommand { get; }
+
+        [DataMember]
+        public AsyncCommand SendMessageCommand { get; }
+
+        [DataMember]
+        public AsyncCommand ClearChatCommand { get; }
+
+        [DataMember]
+        public string Message
+        {
+            get => _message;
+            set
+            {
+                if (SetProperty(ref _message, value))
+                    CanSend = !string.IsNullOrWhiteSpace(value) && !IsSending;
+            }
+        }
+
+        [DataMember]
+        public string ChatHistory
+        {
+            get => _chatHistory;
+            private set => SetProperty(ref _chatHistory, value);
+        }
+
+        [DataMember]
+        public string ChatDisplayText
+        {
+            get => _chatDisplayText;
+            private set => SetProperty(ref _chatDisplayText, value);
+        }
+
+        [DataMember]
+        public bool IsSending
+        {
+            get => _isSending;
+            private set
+            {
+                if (SetProperty(ref _isSending, value))
+                {
+                    CanSend = !string.IsNullOrWhiteSpace(Message) && !value;
+                    IsInputEnabled = !value;
+                }
+            }
+        }
+
+        [DataMember]
+        public bool IsIndexing
+        {
+            get => _isIndexing;
+            private set
+            {
+                if (SetProperty(ref _isIndexing, value))
+                    CanReindex = !value;
+            }
+        }
+
+        [DataMember]
+        public bool CanReindex
+        {
+            get => _canReindex;
+            private set => SetProperty(ref _canReindex, value);
+        }
+
+        [DataMember]
+        public bool IsInputEnabled
+        {
+            get => _isInputEnabled;
+            private set => SetProperty(ref _isInputEnabled, value);
+        }
+
+        [DataMember]
+        public bool CanSend
+        {
+            get => _canSend;
+            private set => SetProperty(ref _canSend, value);
+        }
 
         [DataMember]
         public string Status
@@ -38,6 +198,5 @@ namespace TICT_Wizardv2.Models.ViewModels
             get => _status;
             private set => SetProperty(ref _status, value);
         }
-
     }
 }

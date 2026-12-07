@@ -2,6 +2,7 @@
 using Microsoft.VisualStudio.Extensibility;
 using Microsoft.VisualStudio.ProjectSystem.Query;
 using TICT_Wizardv2.Services.EmbeddingService;
+using TICT_Wizardv2.Services.AIService;
 using TICT_Wizardv2.Data;
 using System.Text;
 
@@ -9,14 +10,33 @@ namespace TICT_Wizardv2.Services.ProjectService
 {
     public class ProjectService : IProjectService
     {
+        private static readonly HashSet<string> IndexableProjectExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".cs", ".xaml", ".csproj", ".sln", ".slnx", ".props", ".targets",
+            ".json", ".xml", ".config", ".md", ".txt", ".yml", ".yaml",
+            ".razor", ".html", ".css", ".js", ".ts", ".py", ".java", ".sql",
+            ".ps1", ".resx", ".vb", ".fs", ".fsproj", ".editorconfig"
+        };
+
+        private static readonly HashSet<string> ExcludedProjectDirectories = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "bin", "obj", ".git", ".vs", ".idea", "node_modules", "packages", "TestResults", "MetaData"
+        };
+
         private readonly VisualStudioExtensibility _extensibility;
         private readonly IEmbeddingService _embeddingService;
+        private readonly IAIService _aiService;
         private readonly ApplicationDbContext _dbContext;
 
-        public ProjectService(VisualStudioExtensibility extensibility, IEmbeddingService embeddingService, ApplicationDbContext dbContext)
+        internal ProjectService(
+            VisualStudioExtensibility extensibility,
+            IEmbeddingService embeddingService,
+            IAIService aiService,
+            ApplicationDbContext dbContext)
         {
             _extensibility = extensibility;
             _embeddingService = embeddingService;
+            _aiService = aiService;
             _dbContext = dbContext;
         }
 
@@ -33,6 +53,7 @@ namespace TICT_Wizardv2.Services.ProjectService
             var result = new StringBuilder();
             result.AppendLine($"Solution: {solutionPath}");
 
+            var indexedFileCount = 0;
             foreach (var project in projects)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -41,10 +62,15 @@ namespace TICT_Wizardv2.Services.ProjectService
                 foreach (var file in project.Files)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (string.IsNullOrEmpty(file.Path) || !File.Exists(file.Path))
+                    if (string.IsNullOrWhiteSpace(file.Path) ||
+                        !File.Exists(file.Path) ||
+                        !ShouldIndexProjectFile(file.Path))
+                    {
                         continue;
+                    }
 
                     result.AppendLine();
+                    indexedFileCount++;
                     result.AppendLine($"FILE: {file.Path}");
                     result.AppendLine("--------------------------------");
                     result.AppendLine(await File.ReadAllTextAsync(file.Path, cancellationToken));
@@ -74,10 +100,23 @@ namespace TICT_Wizardv2.Services.ProjectService
                 result.ToString(),
                 cancellationToken
             );
+            if (indexedFileCount == 0)
+                throw new InvalidOperationException("No supported source files were found to index.");
 
             var embeddedFilePath = await EmbedProjectFiles(outputPath, cancellationToken, solutionName);
 
             return embeddedFilePath;
+        }
+
+        private static bool ShouldIndexProjectFile(string filePath)
+        {
+            if (!IndexableProjectExtensions.Contains(Path.GetExtension(filePath)))
+                return false;
+
+            var pathSegments = filePath.Split(
+                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                StringSplitOptions.RemoveEmptyEntries);
+            return !pathSegments.Any(ExcludedProjectDirectories.Contains);
         }
 
         private async Task<string> EmbedProjectFiles(
@@ -174,6 +213,41 @@ namespace TICT_Wizardv2.Services.ProjectService
 
             throw new InvalidOperationException(
                 "Visual Studio did not provide a solution path, and no .sln or .slnx file was found above the loaded project paths.");
+        }
+
+        public async Task<string> GetRelevantContextAsync(
+            string question,
+            CancellationToken cancellationToken = default)
+        {
+            var solutionPath = await GetSolutionPathAsync(cancellationToken);
+            var solutionName = Path.GetFileNameWithoutExtension(solutionPath);
+            var project = await _dbContext.Projects
+                .AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Title == solutionName, cancellationToken)
+                ?? throw new InvalidOperationException(
+                    $"Project '{solutionName}' has not been indexed yet. Wait for the background indexer or re-index it.");
+
+            var knowledgebase = await _dbContext.Knowledgebases
+                .AsNoTracking()
+                .OrderByDescending(item => item.UploadedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            var relevantChunks = await _aiService.GetRelevantChunksAsync(
+                question,
+                project.FilePath,
+                knowledgebase?.FilePath ?? string.Empty,
+                topN: 3,
+                cancellationToken: cancellationToken);
+
+            var context = new StringBuilder();
+            foreach (var chunk in relevantChunks)
+            {
+                context.AppendLine($"Source: {chunk.File}, chunk {chunk.ChunkIndex}");
+                context.AppendLine(chunk.ChunkText);
+                context.AppendLine();
+            }
+
+            return context.ToString();
         }
 
         public async Task<string> ReadKnowledgebaseAsync(CancellationToken cancellationToken = default)

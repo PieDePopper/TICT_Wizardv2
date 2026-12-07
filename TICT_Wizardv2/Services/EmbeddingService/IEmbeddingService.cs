@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using TICT_Wizardv2.Models;
 
 namespace TICT_Wizardv2.Services.EmbeddingService
@@ -25,11 +26,10 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         /// <summary>Assembles chunk metadata directly from a text string without file processing.</summary>
         List<Metadata> assemble_chunk_metadata_from_text(string text);
 
-        /// <summary>Generates random embeddings for a list of texts.</summary>
-        float[][] GenerateEmbeddings(List<string> texts);
-
-        /// <summary>Creates a Faiss index from chunk metadata and returns the index bundle, metadata map and embeddings.</summary>
-        (FaissIndexBundle bundle, Dictionary<long, Metadata> idToMetadata, float[][] embeddings) embed_chunks(List<Metadata> chunksMetadata);
+        /// <summary>Creates fast random vectors and a Faiss index for the supplied chunks.</summary>
+        Task<(FaissIndexBundle? bundle, Dictionary<long, Metadata> idToMetadata, float[][] embeddings)> embed_chunksAsync(
+            List<Metadata> chunksMetadata,
+            CancellationToken cancellationToken = default);
 
         /// <summary>Extracts text from a supported file, directory, or ZIP archive. Supported files include TXT, JSON, PDF, and DOCX.</summary>
         string ExtractText(string filePath);

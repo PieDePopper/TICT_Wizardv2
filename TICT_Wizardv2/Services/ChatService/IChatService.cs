@@ -8,7 +8,9 @@ namespace TICT_Wizardv2.Services.ChatService
     internal interface IChatService
     {
         Task<Answer> SendQuestionAsync(
-        Question question,
-        CancellationToken cancellationToken = default);
+            Question question,
+            string context,
+            string conversationHistory,
+            CancellationToken cancellationToken = default);
     }
 }

@@ -3,68 +3,167 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vs="http://schemas.microsoft.com/visualstudio/extensibility/2022/xaml">
 
-    <Grid Margin="12">
+    <Grid Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock
-                Text="TICT Chatbot"
-                FontSize="22"
-                FontWeight="Bold"/>
-
-            <TextBlock
-                Text="Your AI coding assistant"
-                Opacity="0.7"
-                Margin="0,4,0,0"/>
-        </StackPanel>
-
-        <!-- Chat messages -->
+        <!-- Compact header -->
         <Border
-            Grid.Row="1"
-            BorderThickness="1"
-            BorderBrush="#7F7F7F"
-            Padding="12"
-            Margin="0,0,0,12">
+            Grid.Row="0"
+            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+            BorderThickness="0,0,0,1"
+            Padding="12,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel>
-                    <TextBlock
-                        Text="{Binding Status}"
-                        FontSize="16"
-                        FontWeight="SemiBold"
-                        Margin="0,0,0,8"
-                        TextWrapping="Wrap"/>
-
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border
+                        Width="34"
+                        Height="34"
+                        CornerRadius="17"
+                        Background="#0078D4"
+                        Margin="0,0,9,0">
+                        <TextBlock
+                            Text="T"
+                            Foreground="White"
+                            FontSize="16"
+                            FontWeight="Bold"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel>
+                        <TextBlock
+                            Text="TICT Assistant"
+                            FontSize="15"
+                            FontWeight="SemiBold"/>
+                        <TextBlock
+                            Text="Project &amp; kennisbank"
+                            FontSize="11"
+                            Opacity="0.65"
+                            Margin="0,1,0,0"/>
+                    </StackPanel>
                 </StackPanel>
-            </ScrollViewer>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button
+                        Width="34"
+                        Height="34"
+                        ToolTip="Gesprek wissen"
+                        Command="{Binding ClearChatCommand}"
+                        Margin="0,0,4,0">
+                        <TextBlock Text="×" FontSize="18" FontWeight="Light"/>
+                    </Button>
+                    <Button
+                        Width="34"
+                        Height="34"
+                        ToolTip="Project herindexeren"
+                        Command="{Binding ReindexCommand}"
+                        IsEnabled="{Binding CanReindex}">
+                        <TextBlock Text="↻" FontSize="17"/>
+                    </Button>
+                </StackPanel>
+            </Grid>
         </Border>
 
-        <!-- Message input -->
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
+        <!-- Conversation -->
+        <Grid Grid.Row="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
 
-            <TextBox
-                Grid.Column="0"
-                Height="36"
-                VerticalContentAlignment="Center"
-                Padding="8"
-                Margin="0,0,8,0"
-                Text=""/>
+            <Border
+                Grid.Row="0"
+                Margin="12,8,12,6"
+                Padding="9,6"
+                CornerRadius="6"
+                Background="#180078D4"
+                BorderBrush="#300078D4"
+                BorderThickness="1">
+                <TextBlock
+                    Text="{Binding Status}"
+                    FontSize="11"
+                    TextWrapping="Wrap"
+                    Opacity="0.88"/>
+            </Border>
 
-            <Button
-                Grid.Column="1"
-                Content="Send"
-                MinWidth="75"
-                Height="36"
-                Command="{Binding ReadSolutionCommand}"/>
+            <ScrollViewer
+                Grid.Row="1"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled"
+                Padding="12,4,12,8">
+                <StackPanel>
+                    <Border
+                        CornerRadius="10"
+                        Padding="12"
+                        Margin="0,8,28,8"
+                        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        BorderThickness="1">
+                        <TextBlock
+                            Text="{Binding ChatDisplayText}"
+                            TextWrapping="Wrap"
+                            FontSize="13"
+                            LineHeight="20"
+                            Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
+
+        <!-- Composer -->
+        <Border
+            Grid.Row="2"
+            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+            BorderThickness="0,1,0,0"
+            Padding="10,9">
+            <Border
+                CornerRadius="8"
+                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                BorderThickness="1"
+                Padding="4">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="38"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBox
+                        Grid.Column="0"
+                        MinHeight="38"
+                        Padding="8,7"
+                        BorderThickness="0"
+                        VerticalContentAlignment="Center"
+                        AcceptsReturn="False"
+                        MaxLength="4000"
+                        Text="{Binding Message, UpdateSourceTrigger=PropertyChanged}"
+                        IsEnabled="{Binding IsInputEnabled}"
+                        ToolTip="Stel een vraag">
+                        <TextBox.InputBindings>
+                            <KeyBinding Key="Enter" Command="{Binding SendMessageCommand}"/>
+                        </TextBox.InputBindings>
+                    </TextBox>
+
+                    <Button
+                        Grid.Column="1"
+                        Width="34"
+                        Height="34"
+                        Padding="0"
+                        Background="#0078D4"
+                        Foreground="White"
+                        BorderThickness="0"
+                        IsEnabled="{Binding CanSend}"
+                        Command="{Binding SendMessageCommand}">
+                        <TextBlock Text="↑" FontSize="17" FontWeight="Bold"/>
+                    </Button>
+                </Grid>
+            </Border>
+        </Border>
     </Grid>
 </DataTemplate>

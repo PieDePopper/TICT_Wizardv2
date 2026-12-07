@@ -6,7 +6,7 @@ using TICT_Wizardv2.Services.AIService;
 
 namespace TICT_Wizardv2.Services.ChatService
 {
-    internal class ChatService
+    internal class ChatService : IChatService
     {
         private readonly IAIService _aiService;
 
@@ -17,6 +17,8 @@ namespace TICT_Wizardv2.Services.ChatService
 
         public async Task<Answer> SendQuestionAsync(
             Question question,
+            string context,
+            string conversationHistory,
             CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(question.Value))
@@ -27,6 +29,8 @@ namespace TICT_Wizardv2.Services.ChatService
 
             var answer = await _aiService.GenerateAnswerAsync(
                 question,
+                context,
+                conversationHistory,
                 cancellationToken);
 
             question.Answer = answer;

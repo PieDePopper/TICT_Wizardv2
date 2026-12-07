@@ -4,6 +4,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.Extensibility;
 using Microsoft.VisualStudio.Extensibility.ToolWindows;
 using Microsoft.VisualStudio.RpcContracts.RemoteUI;
+using TICT_Wizardv2.Services.AIService;
+using TICT_Wizardv2.Services.ChatService;
 using TICT_Wizardv2.Services.EmbeddingService;
 using TICT_Wizardv2.Services.ProjectService;
 using TICT_Wizardv2.Views;
@@ -18,6 +20,7 @@ namespace TICT_Wizardv2.Commands
         private ChatWindow? content;
         private ApplicationDbContext? dbContext;
         private BackGroundWorker? backgroundWorker;
+        private HttpClient? httpClient;
 
         public ChatToolWindow()
         {
@@ -52,18 +55,29 @@ namespace TICT_Wizardv2.Commands
                     $"Verkeerde databaseprovider: {provider ?? "null"}");
             }
 
+            httpClient = new HttpClient
+            {
+                BaseAddress = new Uri("http://localhost:11434/"),
+                Timeout = TimeSpan.FromMinutes(5)
+            };
+            var aiService = new AIService(httpClient);
+            var chatService = new ChatService(aiService);
             var embeddingService = new EmbeddingService(
                 NullLogger<EmbeddingService>.Instance);
-
-            content = new ChatWindow(
-                new ProjectService(Extensibility, embeddingService, dbContext));
+            var projectService = new ProjectService(
+                Extensibility,
+                embeddingService,
+                aiService,
+                dbContext);
 
             var workerDbContext = new ApplicationDbContext(options);
             backgroundWorker = new BackGroundWorker(
-                new ProjectService(Extensibility, embeddingService, workerDbContext),
+                new ProjectService(Extensibility, embeddingService, aiService, workerDbContext),
                 workerDbContext,
                 NullLogger<BackGroundWorker>.Instance);
             backgroundWorker.Start();
+
+            content = new ChatWindow(projectService, chatService, backgroundWorker);
 
             return Task.CompletedTask;
         }
@@ -83,6 +97,7 @@ namespace TICT_Wizardv2.Commands
                 backgroundWorker?.Dispose();
                 content?.Dispose();
                 dbContext?.Dispose();
+                httpClient?.Dispose();
             }
 
             base.Dispose(disposing);

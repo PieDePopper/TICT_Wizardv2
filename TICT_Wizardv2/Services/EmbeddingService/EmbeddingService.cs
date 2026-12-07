@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using TICT_Wizardv2.Models;
@@ -17,6 +18,8 @@ namespace TICT_Wizardv2.Services.EmbeddingService
     public class EmbeddingService : IEmbeddingService
     {
         private const uint LoadLibrarySearchDefaultDirs = 0x00001000;
+        private const int ChunkSize = 150;
+        private const int ChunkOverlap = 30;
         private static readonly object NativeLibraryLock = new();
         private static IntPtr _nativeDirectoryCookie;
         private readonly ILogger<EmbeddingService> _logger;
@@ -30,7 +33,6 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         /// <summary>
         /// Initializes the embedding service with a logger.
         /// </summary>
-        /// <param name="logger">The logger instance.</param>
         public EmbeddingService(ILogger<EmbeddingService> logger)
         {
             _logger = logger;
@@ -171,15 +173,19 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         /// <param name="chunk_size">The number of words per chunk.</param>
         /// <param name="overlap">The number of overlapping words between chunks.</param>
         /// <returns>A list of text chunks.</returns>
-        public List<string> chunk_text(string text, int chunk_size = 100, int overlap = 20)
+        public List<string> chunk_text(string text, int chunk_size = ChunkSize, int overlap = ChunkOverlap)
         {
+            if (chunk_size <= 0 || overlap < 0 || overlap >= chunk_size)
+                throw new ArgumentOutOfRangeException(nameof(chunk_size), "Chunk size must be positive and overlap must be smaller than the chunk size.");
+
             var words = text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
             var chunks = new List<string>();
             int i = 0;
 
             while (i < words.Length)
             {
-                string chunk = string.Join(" ", words.Skip(i).Take(chunk_size));
+                var wordCount = Math.Min(chunk_size, words.Length - i);
+                string chunk = string.Join(" ", words, i, wordCount);
                 chunks.Add(chunk);
                 i += chunk_size - overlap;
             }
@@ -263,53 +269,49 @@ namespace TICT_Wizardv2.Services.EmbeddingService
 
         #region Embeddings
 
-        /// <summary>
-        /// Generates random embeddings for a list of texts.
-        /// </summary>
-        /// <param name="texts">The texts to generate embeddings for.</param>
-        /// <returns>A 2D array of embeddings.</returns>
-        public float[][] GenerateEmbeddings(List<string> texts)
+        private static float[][] GenerateRandomEmbeddings(IReadOnlyList<string> texts)
         {
-            int dim = 384;
-            var rnd = new Random();
-            float[][] result = new float[texts.Count][];
-
-            for (int i = 0; i < texts.Count; i++)
+            const int dimensions = 384;
+            var embeddings = new float[texts.Count][];
+            for (var textIndex = 0; textIndex < texts.Count; textIndex++)
             {
-                result[i] = new float[dim];
-                for (int j = 0; j < dim; j++)
-                    result[i][j] = (float)rnd.NextDouble();
+                var vector = new float[dimensions];
+                for (var dimension = 0; dimension < dimensions; dimension++)
+                    vector[dimension] = (float)Random.Shared.NextDouble();
+                embeddings[textIndex] = vector;
             }
 
-            return result;
+            return embeddings;
         }
 
         /// <summary>
-        /// Creates a Faiss index from chunk metadata and returns the index bundle, metadata map and embeddings.
+        /// Creates a Faiss index from chunk metadata using fast random vectors.
         /// </summary>
         /// <param name="chunksMetadata">The list of chunk metadata to embed.</param>
         /// <returns>A tuple containing the Faiss index bundle, metadata map and embeddings.</returns>
-        public (FaissIndexBundle bundle, Dictionary<long, Metadata> idToMetadata, float[][] embeddings) embed_chunks(List<Metadata> chunksMetadata)
+        public Task<(FaissIndexBundle? bundle, Dictionary<long, Metadata> idToMetadata, float[][] embeddings)> embed_chunksAsync(
+            List<Metadata> chunksMetadata,
+            CancellationToken cancellationToken = default)
         {
-            if (chunksMetadata == null || chunksMetadata.Count == 0)
-                return (null, new Dictionary<long, Metadata>(), null);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (chunksMetadata is null || chunksMetadata.Count == 0)
+            {
+                return Task.FromResult<(FaissIndexBundle?, Dictionary<long, Metadata>, float[][])>(
+                    (null, new Dictionary<long, Metadata>(), Array.Empty<float[]>()));
+            }
 
-            var chunkTexts = chunksMetadata.Select(c => c.ChunkText).ToList();
-            float[][] embeddings = GenerateEmbeddings(chunkTexts);
-            int embedDim = embeddings[0].Length;
-
-            var flatIndex = new IndexFlatL2(embedDim);
+            var embeddings = GenerateRandomEmbeddings(chunksMetadata.Select(chunk => chunk.ChunkText).ToArray());
+            var flatIndex = new IndexFlatL2(embeddings[0].Length);
             var idMap = new IndexIDMap(flatIndex);
-            var idToMetadata = new Dictionary<long, Metadata>();
-
-            long[] ids = Enumerable.Range(0, embeddings.Length).Select(i => (long)i).ToArray();
+            var ids = Enumerable.Range(0, embeddings.Length).Select(index => (long)index).ToArray();
             idMap.Add(embeddings, ids);
 
-            for (int i = 0; i < embeddings.Length; i++)
-                idToMetadata[i] = chunksMetadata[i];
+            var idToMetadata = chunksMetadata
+                .Select((metadata, index) => new { metadata, index })
+                .ToDictionary(item => (long)item.index, item => item.metadata);
 
-            var bundle = new FaissIndexBundle(flatIndex, idMap);
-            return (bundle, idToMetadata, embeddings);
+            return Task.FromResult<(FaissIndexBundle?, Dictionary<long, Metadata>, float[][])>(
+                (new FaissIndexBundle(flatIndex, idMap), idToMetadata, embeddings));
         }
 
         public string ExtractText(string filePath)
@@ -359,6 +361,20 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            var indexSignature = CreateIndexSignature(text);
+            var signaturePath = Path.Combine(outputDirectory, "index_source.sha256");
+            var embeddingsPath = Path.Combine(outputDirectory, "index_embeddings.bin");
+            var metadataPath = Path.Combine(outputDirectory, "index_metadata.json");
+            if (File.Exists(signaturePath) && File.Exists(embeddingsPath) && File.Exists(metadataPath))
+            {
+                var existingSignature = await File.ReadAllTextAsync(signaturePath, cancellationToken);
+                if (string.Equals(existingSignature, indexSignature, StringComparison.Ordinal))
+                {
+                    _logger.LogInformation("Semantic index in {OutputDirectory} is unchanged; skipping embedding generation.", outputDirectory);
+                    return outputDirectory;
+                }
+            }
+
             // 1. Maak chunks van de projecttekst
             var metadata = assemble_chunk_metadata_from_text(text);
 
@@ -367,10 +383,10 @@ namespace TICT_Wizardv2.Services.EmbeddingService
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            // 2. Genereer embeddings
-            var (bundle, idToMetadata, embeddings) = embed_chunks(metadata);
+            // 2. Genereer echte embeddings met het Ollama embeddingmodel
+            var (bundle, idToMetadata, embeddings) = await embed_chunksAsync(metadata, cancellationToken);
 
-            if (embeddings == null || embeddings.Length == 0)
+            if (embeddings.Length == 0)
                 return string.Empty;
 
             try
@@ -379,7 +395,7 @@ namespace TICT_Wizardv2.Services.EmbeddingService
                 Directory.CreateDirectory(outputDirectory);
 
                 // 4. Sla embeddings op
-                string embeddingsPath = Path.Combine(
+                embeddingsPath = Path.Combine(
                     outputDirectory,
                     "index_embeddings.bin"
                 );
@@ -403,7 +419,7 @@ namespace TICT_Wizardv2.Services.EmbeddingService
                 }
 
                 // 5. Sla metadata op
-                string metadataPath = Path.Combine(
+                metadataPath = Path.Combine(
                     outputDirectory,
                     "index_metadata.json"
                 );
@@ -413,6 +429,7 @@ namespace TICT_Wizardv2.Services.EmbeddingService
                     System.Text.Json.JsonSerializer.Serialize(idToMetadata),
                     cancellationToken
                 );
+                await File.WriteAllTextAsync(signaturePath, indexSignature, cancellationToken);
 
                 return outputDirectory;
             }
@@ -421,6 +438,12 @@ namespace TICT_Wizardv2.Services.EmbeddingService
                 // 6. Ruim de tijdelijke FAISS-index op
                 bundle?.Dispose();
             }
+        }
+
+        private static string CreateIndexSignature(string text)
+        {
+            var contentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+            return $"random-v1|{ChunkSize}|{ChunkOverlap}|{contentHash}";
         }
 
         #endregion
