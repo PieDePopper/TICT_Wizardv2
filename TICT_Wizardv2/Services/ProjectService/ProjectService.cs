@@ -48,7 +48,9 @@ namespace TICT_Wizardv2.Services.ProjectService
                     .With(project => project.Name)
                     .With(project => project.Files.With(file => file.Path)),
                 cancellationToken);
-            var solutionPath = await GetSolutionPathAsync(cancellationToken);
+            var solutionPath = await GetSolutionPathAsync(cancellationToken)
+                ?? throw new InvalidOperationException(
+                    "No solution is open. Open a solution before indexing a new project.");
 
             var result = new StringBuilder();
             result.AppendLine($"Solution: {solutionPath}");
@@ -149,12 +151,12 @@ namespace TICT_Wizardv2.Services.ProjectService
 
             var project = await _dbContext.Projects
                 .FirstOrDefaultAsync(
-                    item => item.Title == solutionName,
+                    item => item.FilePath == embeddingPath,
                     cancellationToken);
 
             if (project is not null)
             {
-                project.FilePath = embeddingPath;
+                project.Title = solutionName;
                 project.UploadedAt = DateTime.Now;
             }
             else
@@ -173,7 +175,7 @@ namespace TICT_Wizardv2.Services.ProjectService
             return embeddingPath;
         }
 
-        private async Task<string> GetSolutionPathAsync(CancellationToken cancellationToken)
+        private async Task<string?> GetSolutionPathAsync(CancellationToken cancellationToken)
         {
             var workspaces = _extensibility.Workspaces();
             var solutions = await workspaces.QuerySolutionAsync(
@@ -211,8 +213,7 @@ namespace TICT_Wizardv2.Services.ProjectService
                 }
             }
 
-            throw new InvalidOperationException(
-                "Visual Studio did not provide a solution path, and no .sln or .slnx file was found above the loaded project paths.");
+            return null;
         }
 
         public async Task<string> GetRelevantContextAsync(
@@ -220,12 +221,37 @@ namespace TICT_Wizardv2.Services.ProjectService
             CancellationToken cancellationToken = default)
         {
             var solutionPath = await GetSolutionPathAsync(cancellationToken);
-            var solutionName = Path.GetFileNameWithoutExtension(solutionPath);
-            var project = await _dbContext.Projects
-                .AsNoTracking()
-                .FirstOrDefaultAsync(item => item.Title == solutionName, cancellationToken)
-                ?? throw new InvalidOperationException(
-                    $"Project '{solutionName}' has not been indexed yet. Wait for the background indexer or re-index it.");
+            Models.Project? project;
+            if (!string.IsNullOrWhiteSpace(solutionPath))
+            {
+                var solutionName = Path.GetFileNameWithoutExtension(solutionPath);
+                var solutionDirectory = Path.GetDirectoryName(solutionPath)
+                    ?? throw new InvalidOperationException(
+                        $"Could not determine the directory for the open solution: {solutionPath}");
+                var expectedIndexDirectory = Path.GetFullPath(Path.Combine(
+                    solutionDirectory,
+                    "MetaData",
+                    "Projects",
+                    solutionName));
+
+                project = await FindProjectByIndexDirectoryAsync(expectedIndexDirectory, cancellationToken);
+                if (project is null)
+                {
+                    await ReadSolutionAsync(cancellationToken);
+                    project = await FindProjectByIndexDirectoryAsync(expectedIndexDirectory, cancellationToken)
+                        ?? throw new InvalidOperationException(
+                            $"The open project '{solutionName}' was indexed, but its index could not be found at {expectedIndexDirectory}.");
+                }
+            }
+            else
+            {
+                project = await _dbContext.Projects
+                    .AsNoTracking()
+                    .OrderByDescending(item => item.UploadedAt)
+                    .FirstOrDefaultAsync(cancellationToken)
+                    ?? throw new InvalidOperationException(
+                        "No solution is open and no previously indexed project is available. Open and index a project first.");
+            }
 
             var knowledgebase = await _dbContext.Knowledgebases
                 .AsNoTracking()
@@ -236,18 +262,55 @@ namespace TICT_Wizardv2.Services.ProjectService
                 question,
                 project.FilePath,
                 knowledgebase?.FilePath ?? string.Empty,
-                topN: 3,
+                topN: 2,
                 cancellationToken: cancellationToken);
 
+            var projectChunks = relevantChunks
+                .Where(chunk => string.Equals(chunk.File, "Project", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            var knowledgebaseChunks = relevantChunks
+                .Where(chunk => string.Equals(chunk.File, "Knowledge base", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
             var context = new StringBuilder();
-            foreach (var chunk in relevantChunks)
+            AppendContextSection(context, "PROJECTCODE", projectChunks);
+            AppendContextSection(context, "KENNISBANK (referentiemateriaal, geen projectcode)", knowledgebaseChunks);
+            return context.ToString();
+        }
+
+        private async Task<Models.Project?> FindProjectByIndexDirectoryAsync(
+            string expectedIndexDirectory,
+            CancellationToken cancellationToken)
+        {
+            var projects = await _dbContext.Projects
+                .AsNoTracking()
+                .ToListAsync(cancellationToken);
+            return projects.FirstOrDefault(project =>
+                string.Equals(
+                    Path.GetFullPath(project.FilePath),
+                    expectedIndexDirectory,
+                    StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static void AppendContextSection(
+            StringBuilder context,
+            string sectionTitle,
+            IReadOnlyList<Models.Metadata> chunks)
+        {
+            context.AppendLine($"=== {sectionTitle} ===");
+            if (chunks.Count == 0)
             {
-                context.AppendLine($"Source: {chunk.File}, chunk {chunk.ChunkIndex}");
+                context.AppendLine("Geen fragmenten beschikbaar.");
+                context.AppendLine();
+                return;
+            }
+
+            foreach (var chunk in chunks)
+            {
+                context.AppendLine($"Bestand: {chunk.File}, fragment {chunk.ChunkIndex}");
                 context.AppendLine(chunk.ChunkText);
                 context.AppendLine();
             }
-
-            return context.ToString();
         }
 
         public async Task<string> ReadKnowledgebaseAsync(CancellationToken cancellationToken = default)

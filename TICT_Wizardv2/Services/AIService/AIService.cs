@@ -12,7 +12,7 @@ namespace TICT_Wizardv2.Services.AIService
     {
         private readonly HttpClient _httpClient;
 
-        private const string Model = "qwen3:0.6b";
+        private const string Model = "granite4.2:3b";
 
         public AIService(HttpClient httpClient)
         {
@@ -127,10 +127,14 @@ namespace TICT_Wizardv2.Services.AIService
                     new
                     {
                         role = "system",
-                        content = "Answer the user's question using the most relevant project and knowledgebase excerpts below. " +
-                            "If the context does not contain the answer, say so clearly. " +
-                            "Use the prior conversation only to understand references to earlier turns.\n\n" +
-                            $"Context:\n{context}\n\nPrior conversation:\n{history}"
+                        content = "Je bent een Nederlandse socratische begeleider die de student helpt ethisch na te denken over het project, geen feitenquiz of code-examen. " +
+                            "Antwoord op de vraag en gebruik waar passend één korte open vervolgvraag die waarden, betrokkenen, gevolgen of afwegingen verkent. " +
+                            "Vraag niet naar definities of technische kennis en leg de morele conclusie niet voor de student vast. " +
+                            "Baseer uitspraken over het project alleen op PROJECTCODE; houd PROJECTCODE en KENNISBANK strikt gescheiden. " +
+                            "Vermeld in elk antwoord kort wat de KENNISBANK hierover zegt, of: 'Kennisbank: geen relevant fragment gevonden.' " +
+                            "Gebruik KB alleen als ethische lens, nooit als bewijs over wat de code doet. Verwijs waar mogelijk naar het projectbestand/onderdeel. " +
+                            "Als context iets niet aantoont, wees daar expliciet over. Gebruik eerdere conversatie alleen om verwijzingen te begrijpen.\n\n" +
+                            $"BRONFRAGMENTEN:\n{context}\n\nEERDERE CONVERSATIE:\n{history}"
                     },
                     new
                     {
@@ -143,8 +147,8 @@ namespace TICT_Wizardv2.Services.AIService
                 keep_alive = "30m",
                 options = new
                 {
-                    num_ctx = 4096,
-                    num_predict = 256
+                    num_ctx = 2048,
+                    num_predict = 128
                 }
             };
 

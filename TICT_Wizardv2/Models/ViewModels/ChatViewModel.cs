@@ -53,12 +53,14 @@ namespace TICT_Wizardv2.Models.ViewModels
                 }
             });
 
-            ClearChatCommand = new AsyncCommand((parameter, context, cancellationToken) =>
+            ClearChatCommand = new AsyncCommand(async (parameter, context, cancellationToken) =>
             {
+                if (_isSending)
+                    return;
+
                 ChatHistory = string.Empty;
-                ChatDisplayText = "Nog geen berichten. Stel een vraag om te beginnen.";
-                Status = "Nieuw gesprek gestart.";
-                return Task.CompletedTask;
+                ChatDisplayText = "Nog geen berichten. TICT stelt een ethische startvraag...";
+                await InitializeAsync(cancellationToken);
             });
 
             SendMessageCommand = new AsyncCommand(async (parameter, context, cancellationToken) =>
@@ -71,7 +73,7 @@ namespace TICT_Wizardv2.Models.ViewModels
                 var previousChatHistory = ChatHistory;
                 Message = string.Empty;
                 AppendChatLine($"U: {userMessage}");
-                Status = "Relevante project- en kennisbankgegevens zoeken...";
+                Status = "Context zoeken en een kort antwoord voorbereiden...";
 
                 try
                 {
@@ -102,6 +104,25 @@ namespace TICT_Wizardv2.Models.ViewModels
                     IsSending = false;
                 }
             });
+        }
+
+        public async Task InitializeAsync(CancellationToken cancellationToken = default)
+        {
+            Status = "De achtergrondworker maakt een ethische openingsvraag...";
+            try
+            {
+                var openingQuestion = await _backgroundWorker.GetEthicalOpeningQuestionAsync(cancellationToken);
+                AppendChatLine($"TICT — ethische reflectievraag: {openingQuestion}");
+                Status = "Denk samen met TICT na over de ethische keuzes in je project.";
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                Status = "De ethische openingsvraag is geannuleerd.";
+            }
+            catch (Exception exception)
+            {
+                Status = $"De ethische openingsvraag kon niet worden gemaakt: {exception.Message}";
+            }
         }
 
         private void AppendChatLine(string line)
