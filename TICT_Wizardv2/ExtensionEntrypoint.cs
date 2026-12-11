@@ -1,6 +1,7 @@
 ﻿
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.Extensibility;
+using TICT_Wizardv2.Services.EmbeddingService;
 
 namespace TICT_Wizardv2
 {
@@ -21,6 +22,7 @@ namespace TICT_Wizardv2
             IServiceCollection serviceCollection)
         {
             base.InitializeServices(serviceCollection);
+            serviceCollection.AddSingleton<IEmbeddingService, EmbeddingService>();
         }
     }
 }

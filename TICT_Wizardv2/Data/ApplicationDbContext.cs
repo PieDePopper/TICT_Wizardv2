@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿
+using Microsoft.EntityFrameworkCore;
 using TICT_Wizardv2.Models;
 
 namespace TICT_Wizardv2.Data
@@ -29,17 +30,17 @@ namespace TICT_Wizardv2.Data
                 .WithMany(u => u.Conversations)
                 .HasForeignKey(c => c.UserId);
 
-            // Conversation - Knowledgebase (1:1)
-            modelBuilder.Entity<Knowledgebase>()
-                .HasOne(k => k.Conversation)
-                .WithOne(c => c.Knowledgebase)
-                .HasForeignKey<Knowledgebase>(k => k.ConversationId);
+            // Project - Conversation (1:N)
+            modelBuilder.Entity<Conversation>()
+                .HasOne(c => c.Project)
+                .WithMany(p => p.Conversations)
+                .HasForeignKey(c => c.ProjectId);
 
-            // Conversation - Project (1:N)
-            modelBuilder.Entity<Project>()
-                .HasOne(p => p.Conversation)
-                .WithMany(c => c.Projects)
-                .HasForeignKey(p => p.ConversationId);
+            // Knowledgebase - Conversation (1:N)
+            modelBuilder.Entity<Conversation>()
+                .HasOne(c => c.Knowledgebase)
+                .WithMany(k => k.Conversations)
+                .HasForeignKey(c => c.KnowledgebaseId);
 
             // Conversation - Feedback (1:N)
             modelBuilder.Entity<Feedback>()

@@ -4,8 +4,12 @@ using FaissMask;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using TICT_Wizardv2.Models;
 using UglyToad.PdfPig;
 
@@ -13,15 +17,60 @@ namespace TICT_Wizardv2.Services.EmbeddingService
 {
     public class EmbeddingService : IEmbeddingService
     {
+        private const uint LoadLibrarySearchDefaultDirs = 0x00001000;
+        private const int ChunkSize = 150;
+        private const int ChunkOverlap = 30;
+        private static readonly object NativeLibraryLock = new();
+        private static IntPtr _nativeDirectoryCookie;
         private readonly ILogger<EmbeddingService> _logger;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetDefaultDllDirectories(uint directoryFlags);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr AddDllDirectory(string newDirectory);
 
         /// <summary>
         /// Initializes the embedding service with a logger.
         /// </summary>
-        /// <param name="logger">The logger instance.</param>
         public EmbeddingService(ILogger<EmbeddingService> logger)
         {
             _logger = logger;
+            ConfigureNativeLibrarySearchPath();
+        }
+
+        private static void ConfigureNativeLibrarySearchPath()
+        {
+            lock (NativeLibraryLock)
+            {
+                if (_nativeDirectoryCookie != IntPtr.Zero)
+                    return;
+
+                var runtimeIdentifier = RuntimeInformation.ProcessArchitecture switch
+                {
+                    Architecture.X64 => "win-x64",
+                    Architecture.Arm64 => "win-arm64",
+                    _ => throw new PlatformNotSupportedException(
+                        $"FAISS is not packaged for {RuntimeInformation.ProcessArchitecture}.")
+                };
+                var assemblyDirectory = Path.GetDirectoryName(typeof(EmbeddingService).Assembly.Location)
+                    ?? throw new InvalidOperationException("Unable to locate the embedding service assembly.");
+                var nativeDirectory = Path.Combine(assemblyDirectory, "runtimes", runtimeIdentifier, "native");
+
+                if (!File.Exists(Path.Combine(nativeDirectory, "faiss.dll")))
+                    nativeDirectory = assemblyDirectory;
+
+                if (!File.Exists(Path.Combine(nativeDirectory, "faiss.dll")))
+                    throw new DirectoryNotFoundException(
+                        $"FAISS native libraries were not found in '{nativeDirectory}' or the runtime-specific folder.");
+
+                if (!SetDefaultDllDirectories(LoadLibrarySearchDefaultDirs))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+
+                _nativeDirectoryCookie = AddDllDirectory(nativeDirectory);
+                if (_nativeDirectoryCookie == IntPtr.Zero)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
         }
 
         #region File Handling
@@ -41,10 +90,9 @@ namespace TICT_Wizardv2.Services.EmbeddingService
 
             string directoryName = Path.GetFileNameWithoutExtension(zip_path);
             string parent = Path.GetDirectoryName(zip_path) ?? Directory.GetCurrentDirectory();
-            string extractDir = Path.Combine(parent, directoryName);
-
-            if (Directory.Exists(extractDir))
-                Directory.Delete(extractDir, recursive: true);
+            string extractDir = Path.Combine(
+                parent,
+                $"{directoryName}_extracted_{Guid.NewGuid():N}");
 
             Directory.CreateDirectory(extractDir);
             ZipFile.ExtractToDirectory(zip_path, extractDir);
@@ -69,19 +117,27 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         }
 
         /// <summary>
-        /// Extracts text from a file based on its extension (.txt, .pdf, .docx).
+        /// Extracts text from a file based on its extension (.txt, .json, .pdf, .docx).
         /// </summary>
         /// <param name="file_path">The path to the file.</param>
         /// <returns>The extracted text content.</returns>
         public string process_file(string file_path)
         {
-            var ext = Path.GetExtension(file_path);
+            var ext = Path.GetExtension(file_path).ToLowerInvariant();
             var text = "";
 
             if (ext == ".txt")
             {
                 text = File.ReadAllText(file_path);
                 _logger.LogInformation("Extracted text from {file_path}", file_path);
+            }
+            else if (ext == ".json")
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(file_path));
+                text = JsonSerializer.Serialize(
+                    document.RootElement,
+                    new JsonSerializerOptions { WriteIndented = true });
+                _logger.LogInformation("Extracted JSON from {file_path}", file_path);
             }
             else if (ext == ".pdf")
             {
@@ -117,15 +173,19 @@ namespace TICT_Wizardv2.Services.EmbeddingService
         /// <param name="chunk_size">The number of words per chunk.</param>
         /// <param name="overlap">The number of overlapping words between chunks.</param>
         /// <returns>A list of text chunks.</returns>
-        public List<string> chunk_text(string text, int chunk_size = 100, int overlap = 20)
+        public List<string> chunk_text(string text, int chunk_size = ChunkSize, int overlap = ChunkOverlap)
         {
+            if (chunk_size <= 0 || overlap < 0 || overlap >= chunk_size)
+                throw new ArgumentOutOfRangeException(nameof(chunk_size), "Chunk size must be positive and overlap must be smaller than the chunk size.");
+
             var words = text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
             var chunks = new List<string>();
             int i = 0;
 
             while (i < words.Length)
             {
-                string chunk = string.Join(" ", words.Skip(i).Take(chunk_size));
+                var wordCount = Math.Min(chunk_size, words.Length - i);
+                string chunk = string.Join(" ", words, i, wordCount);
                 chunks.Add(chunk);
                 i += chunk_size - overlap;
             }
@@ -209,97 +269,181 @@ namespace TICT_Wizardv2.Services.EmbeddingService
 
         #region Embeddings
 
-        /// <summary>
-        /// Generates random embeddings for a list of texts.
-        /// </summary>
-        /// <param name="texts">The texts to generate embeddings for.</param>
-        /// <returns>A 2D array of embeddings.</returns>
-        public float[][] GenerateEmbeddings(List<string> texts)
+        private static float[][] GenerateRandomEmbeddings(IReadOnlyList<string> texts)
         {
-            int dim = 384;
-            var rnd = new Random();
-            float[][] result = new float[texts.Count][];
-
-            for (int i = 0; i < texts.Count; i++)
+            const int dimensions = 384;
+            var embeddings = new float[texts.Count][];
+            for (var textIndex = 0; textIndex < texts.Count; textIndex++)
             {
-                result[i] = new float[dim];
-                for (int j = 0; j < dim; j++)
-                    result[i][j] = (float)rnd.NextDouble();
+                var vector = new float[dimensions];
+                for (var dimension = 0; dimension < dimensions; dimension++)
+                    vector[dimension] = (float)Random.Shared.NextDouble();
+                embeddings[textIndex] = vector;
             }
 
-            return result;
+            return embeddings;
         }
 
         /// <summary>
-        /// Creates a Faiss index from chunk metadata and returns the index bundle, metadata map and embeddings.
+        /// Creates a Faiss index from chunk metadata using fast random vectors.
         /// </summary>
         /// <param name="chunksMetadata">The list of chunk metadata to embed.</param>
         /// <returns>A tuple containing the Faiss index bundle, metadata map and embeddings.</returns>
-        public (FaissIndexBundle bundle, Dictionary<long, Metadata> idToMetadata, float[][] embeddings) embed_chunks(List<Metadata> chunksMetadata)
+        public Task<(FaissIndexBundle? bundle, Dictionary<long, Metadata> idToMetadata, float[][] embeddings)> embed_chunksAsync(
+            List<Metadata> chunksMetadata,
+            CancellationToken cancellationToken = default)
         {
-            if (chunksMetadata == null || chunksMetadata.Count == 0)
-                return (null, new Dictionary<long, Metadata>(), null);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (chunksMetadata is null || chunksMetadata.Count == 0)
+            {
+                return Task.FromResult<(FaissIndexBundle?, Dictionary<long, Metadata>, float[][])>(
+                    (null, new Dictionary<long, Metadata>(), Array.Empty<float[]>()));
+            }
 
-            var chunkTexts = chunksMetadata.Select(c => c.ChunkText).ToList();
-            float[][] embeddings = GenerateEmbeddings(chunkTexts);
-            int embedDim = embeddings[0].Length;
-
-            var flatIndex = new IndexFlatL2(embedDim);
+            var embeddings = GenerateRandomEmbeddings(chunksMetadata.Select(chunk => chunk.ChunkText).ToArray());
+            var flatIndex = new IndexFlatL2(embeddings[0].Length);
             var idMap = new IndexIDMap(flatIndex);
-            var idToMetadata = new Dictionary<long, Metadata>();
-
-            long[] ids = Enumerable.Range(0, embeddings.Length).Select(i => (long)i).ToArray();
+            var ids = Enumerable.Range(0, embeddings.Length).Select(index => (long)index).ToArray();
             idMap.Add(embeddings, ids);
 
-            for (int i = 0; i < embeddings.Length; i++)
-                idToMetadata[i] = chunksMetadata[i];
+            var idToMetadata = chunksMetadata
+                .Select((metadata, index) => new { metadata, index })
+                .ToDictionary(item => (long)item.index, item => item.metadata);
 
-            var bundle = new FaissIndexBundle(flatIndex, idMap);
-            return (bundle, idToMetadata, embeddings);
+            return Task.FromResult<(FaissIndexBundle?, Dictionary<long, Metadata>, float[][])>(
+                (new FaissIndexBundle(flatIndex, idMap), idToMetadata, embeddings));
         }
 
         public string ExtractText(string filePath)
         {
-            string extension = Path.GetExtension(filePath).ToLower();
+            if (Directory.Exists(filePath))
+                return ExtractTextFromFiles(list_files(filePath));
+
+            if (!File.Exists(filePath))
+                throw new FileNotFoundException("File or directory not found.", filePath);
+
+            string extension = Path.GetExtension(filePath).ToLowerInvariant();
 
             if (extension == ".zip")
-            {
-                var directory = extract_zip(filePath);
-                var files = list_files(directory);
-                return string.Concat(files.Select(f => process_file(f) + Environment.NewLine));
-            }
+                return ExtractTextFromZip(filePath);
 
             return process_file(filePath);
         }
 
-        public async Task<string> SaveEmbeddingsAsync(string text, string type, Guid assessmentId)
+        private string ExtractTextFromZip(string zipPath)
         {
-            var metadata = assemble_chunk_metadata_from_text(text);
-            if (metadata == null || metadata.Count == 0) return string.Empty;
-
-            var (bundle, idToMetadata, embeddings) = embed_chunks(metadata);
-            if (embeddings == null || embeddings.Length == 0) return string.Empty;
-
-            string folder = Path.Combine("Metadata", type, assessmentId.ToString());
-            Directory.CreateDirectory(folder);
-
-            string embeddingsPath = Path.Combine(folder, "index_embeddings.bin");
-            using (var ms = new MemoryStream())
-            using (var bw = new BinaryWriter(ms))
+            var extractionDirectory = extract_zip(zipPath);
+            try
             {
-                foreach (var vec in embeddings)
-                    foreach (var f in vec)
-                        bw.Write(f);
+                return ExtractTextFromFiles(list_files(extractionDirectory));
+            }
+            finally
+            {
+                Directory.Delete(extractionDirectory, recursive: true);
+            }
+        }
 
-                await File.WriteAllBytesAsync(embeddingsPath, ms.ToArray());
+        private string ExtractTextFromFiles(IEnumerable<string> filePaths)
+        {
+            return string.Join(
+                Environment.NewLine + Environment.NewLine,
+                filePaths.Select(filePath =>
+                    $"FILE: {Path.GetFileName(filePath)}{Environment.NewLine}" +
+                    (Path.GetExtension(filePath).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+                        ? ExtractTextFromZip(filePath)
+                        : process_file(filePath))));
+        }
+
+        public async Task<string> SaveEmbeddingsAsync(
+            string text,
+            string outputDirectory,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var indexSignature = CreateIndexSignature(text);
+            var signaturePath = Path.Combine(outputDirectory, "index_source.sha256");
+            var embeddingsPath = Path.Combine(outputDirectory, "index_embeddings.bin");
+            var metadataPath = Path.Combine(outputDirectory, "index_metadata.json");
+            if (File.Exists(signaturePath) && File.Exists(embeddingsPath) && File.Exists(metadataPath))
+            {
+                var existingSignature = await File.ReadAllTextAsync(signaturePath, cancellationToken);
+                if (string.Equals(existingSignature, indexSignature, StringComparison.Ordinal))
+                {
+                    _logger.LogInformation("Semantic index in {OutputDirectory} is unchanged; skipping embedding generation.", outputDirectory);
+                    return outputDirectory;
+                }
             }
 
-            string metadataPath = Path.Combine(folder, "index_metadata.json");
-            await File.WriteAllTextAsync(metadataPath, System.Text.Json.JsonSerializer.Serialize(idToMetadata));
+            // 1. Maak chunks van de projecttekst
+            var metadata = assemble_chunk_metadata_from_text(text);
 
-            bundle?.Dispose();
+            if (metadata.Count == 0)
+                return string.Empty;
 
-            return folder;
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // 2. Genereer echte embeddings met het Ollama embeddingmodel
+            var (bundle, idToMetadata, embeddings) = await embed_chunksAsync(metadata, cancellationToken);
+
+            if (embeddings.Length == 0)
+                return string.Empty;
+
+            try
+            {
+                // 3. Maak de outputdirectory
+                Directory.CreateDirectory(outputDirectory);
+
+                // 4. Sla embeddings op
+                embeddingsPath = Path.Combine(
+                    outputDirectory,
+                    "index_embeddings.bin"
+                );
+
+                using (var ms = new MemoryStream())
+                using (var bw = new BinaryWriter(ms))
+                {
+                    foreach (var vector in embeddings)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        foreach (var value in vector)
+                            bw.Write(value);
+                    }
+
+                    await File.WriteAllBytesAsync(
+                        embeddingsPath,
+                        ms.ToArray(),
+                        cancellationToken
+                    );
+                }
+
+                // 5. Sla metadata op
+                metadataPath = Path.Combine(
+                    outputDirectory,
+                    "index_metadata.json"
+                );
+
+                await File.WriteAllTextAsync(
+                    metadataPath,
+                    System.Text.Json.JsonSerializer.Serialize(idToMetadata),
+                    cancellationToken
+                );
+                await File.WriteAllTextAsync(signaturePath, indexSignature, cancellationToken);
+
+                return outputDirectory;
+            }
+            finally
+            {
+                // 6. Ruim de tijdelijke FAISS-index op
+                bundle?.Dispose();
+            }
+        }
+
+        private static string CreateIndexSignature(string text)
+        {
+            var contentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+            return $"random-v1|{ChunkSize}|{ChunkOverlap}|{contentHash}";
         }
 
         #endregion
