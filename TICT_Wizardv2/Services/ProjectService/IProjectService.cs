@@ -8,6 +8,10 @@ namespace TICT_Wizardv2.Services.ProjectService
     {
         Task<string> ReadSolutionAsync(CancellationToken cancellationToken = default);
         Task<string> ReadKnowledgebaseAsync(CancellationToken cancellationToken = default);
-        Task<string> GetRelevantContextAsync(string question, CancellationToken cancellationToken = default);
+        Task<string> GetRelevantContextAsync(
+            string question,
+            CancellationToken cancellationToken = default,
+            bool includeKnowledgebase = true,
+            int topN = 3);
     }
 }

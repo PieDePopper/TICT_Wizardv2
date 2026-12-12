@@ -19,7 +19,8 @@ namespace TICT_Wizardv2.Services.ChatService
             Question question,
             string context,
             string conversationHistory,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool useFastModel = false)
         {
             if (string.IsNullOrWhiteSpace(question.Value))
                 throw new ArgumentException("Question cannot be empty.");
@@ -31,7 +32,8 @@ namespace TICT_Wizardv2.Services.ChatService
                 question,
                 context,
                 conversationHistory,
-                cancellationToken);
+                cancellationToken,
+                useFastModel);
 
             question.Answer = answer;
             answer.Question = question;

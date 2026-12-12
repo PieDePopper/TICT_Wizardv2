@@ -18,6 +18,7 @@ namespace TICT_Wizardv2.Services.AIService
             Question question,
             string context,
             string conversationHistory,
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken = default,
+            bool useFastModel = false);
     }
 }

@@ -218,7 +218,9 @@ namespace TICT_Wizardv2.Services.ProjectService
 
         public async Task<string> GetRelevantContextAsync(
             string question,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool includeKnowledgebase = true,
+            int topN = 3)
         {
             var solutionPath = await GetSolutionPathAsync(cancellationToken);
             Models.Project? project;
@@ -253,16 +255,18 @@ namespace TICT_Wizardv2.Services.ProjectService
                         "No solution is open and no previously indexed project is available. Open and index a project first.");
             }
 
-            var knowledgebase = await _dbContext.Knowledgebases
-                .AsNoTracking()
-                .OrderByDescending(item => item.UploadedAt)
-                .FirstOrDefaultAsync(cancellationToken);
+            var knowledgebase = includeKnowledgebase
+                ? await _dbContext.Knowledgebases
+                    .AsNoTracking()
+                    .OrderByDescending(item => item.UploadedAt)
+                    .FirstOrDefaultAsync(cancellationToken)
+                : null;
 
             var relevantChunks = await _aiService.GetRelevantChunksAsync(
                 question,
                 project.FilePath,
                 knowledgebase?.FilePath ?? string.Empty,
-                topN: 2,
+                topN,
                 cancellationToken: cancellationToken);
 
             var projectChunks = relevantChunks
@@ -274,7 +278,8 @@ namespace TICT_Wizardv2.Services.ProjectService
 
             var context = new StringBuilder();
             AppendContextSection(context, "PROJECTCODE", projectChunks);
-            AppendContextSection(context, "KENNISBANK (referentiemateriaal, geen projectcode)", knowledgebaseChunks);
+            if (includeKnowledgebase)
+                AppendContextSection(context, "KENNISBANK (referentiemateriaal, geen projectcode)", knowledgebaseChunks);
             return context.ToString();
         }
 

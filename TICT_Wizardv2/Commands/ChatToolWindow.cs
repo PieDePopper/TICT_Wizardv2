@@ -76,9 +76,7 @@ namespace TICT_Wizardv2.Commands
                 new ProjectService(Extensibility, embeddingService, aiService, workerDbContext),
                 chatService,
                 (question, token) => Extensibility.Shell().ShowPromptAsync(
-                    $"TICT | ETHISCH DENKMOMENT\n\n" +
-                    $"{question}\n\n" +
-                    "Er is niet één goed antwoord. Denk aan wie geraakt wordt, welke waarden botsen en waarom je die afweging maakt.",
+                    $"TICT | ETHISCH DENKMOMENT\n\n{question}",
                     PromptOptions.OK,
                     token),
                 workerDbContext,

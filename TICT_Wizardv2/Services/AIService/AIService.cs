@@ -13,6 +13,7 @@ namespace TICT_Wizardv2.Services.AIService
         private readonly HttpClient _httpClient;
 
         private const string Model = "granite4.2:3b";
+        private const string FastModel = "qwen3:0.6b";
 
         public AIService(HttpClient httpClient)
         {
@@ -114,26 +115,29 @@ namespace TICT_Wizardv2.Services.AIService
             Question question,
             string context,
             string conversationHistory,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool useFastModel = false)
         {
-            var history = conversationHistory.Length <= 2000
+            var historyLimit = useFastModel ? 600 : 1000;
+            var history = conversationHistory.Length <= historyLimit
                 ? conversationHistory
-                : conversationHistory[^2000..];
+                : conversationHistory[^historyLimit..];
             var request = new
             {
-                model = Model,
+                model = useFastModel ? FastModel : Model,
                 messages = new[]
                 {
                     new
                     {
                         role = "system",
-                        content = "Je bent een Nederlandse socratische begeleider die de student helpt ethisch na te denken over het project, geen feitenquiz of code-examen. " +
-                            "Antwoord op de vraag en gebruik waar passend één korte open vervolgvraag die waarden, betrokkenen, gevolgen of afwegingen verkent. " +
-                            "Vraag niet naar definities of technische kennis en leg de morele conclusie niet voor de student vast. " +
-                            "Baseer uitspraken over het project alleen op PROJECTCODE; houd PROJECTCODE en KENNISBANK strikt gescheiden. " +
-                            "Vermeld in elk antwoord kort wat de KENNISBANK hierover zegt, of: 'Kennisbank: geen relevant fragment gevonden.' " +
-                            "Gebruik KB alleen als ethische lens, nooit als bewijs over wat de code doet. Verwijs waar mogelijk naar het projectbestand/onderdeel. " +
-                            "Als context iets niet aantoont, wees daar expliciet over. Gebruik eerdere conversatie alleen om verwijzingen te begrijpen.\n\n" +
+                        content = "Je bent een Nederlandse socratische begeleider die de student helpt ethisch na te denken, geen feitenquiz of code-examen. " +
+                            "Houd elk antwoord kort en gebruik precies deze drie onderdelen, elk op een eigen regel:\n" +
+                            "PROJECT: <korte reactie op de student, gekoppeld aan een aantoonbaar codefragment/bestand>\n" +
+                            "KENNISBANK: <één relevant principe en hoe het hierbij past, of 'Geen relevant fragment gevonden.'>\n" +
+                            "DENKVRAAG: <hoogstens één korte, open vraag die de student helpt zelf waarden, betrokkenen of gevolgen af te wegen>\n" +
+                            "Gebruik geen toetsvragen of definities en leg de morele conclusie niet voor de student vast. " +
+                            "Baseer projectuitspraken alleen op PROJECTCODE; gebruik KENNISBANK alleen als ethische lens, nooit als bewijs over de code. " +
+                            "Als de context iets niet aantoont, benoem dat kort. Gebruik eerdere conversatie alleen om verwijzingen te begrijpen.\n\n" +
                             $"BRONFRAGMENTEN:\n{context}\n\nEERDERE CONVERSATIE:\n{history}"
                     },
                     new
@@ -147,8 +151,8 @@ namespace TICT_Wizardv2.Services.AIService
                 keep_alive = "30m",
                 options = new
                 {
-                    num_ctx = 2048,
-                    num_predict = 128
+                    num_ctx = useFastModel ? 2048 : 4096,
+                    num_predict = useFastModel ? 128 : 192
                 }
             };
 
@@ -156,7 +160,14 @@ namespace TICT_Wizardv2.Services.AIService
                 "api/chat",
                 request,
                 cancellationToken);
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                throw new HttpRequestException(
+                    $"Ollama chat request failed with {(int)response.StatusCode} ({response.StatusCode}): {errorBody}",
+                    inner: null,
+                    response.StatusCode);
+            }
 
             var result = await response.Content.ReadFromJsonAsync<OllamaResponse>(
                 cancellationToken: cancellationToken);

@@ -95,18 +95,13 @@ namespace TICT_Wizardv2.Workers
         {
             var context = await _projectService.GetRelevantContextAsync(
                 "security privacy personal data authentication authorization password access control logging encryption consent",
-                cancellationToken);
-            var prompt = "Je bent een Nederlandse socratische begeleider; je helpt de student zelf ethisch na te denken, je toetst geen feitenkennis. " +
-                "Begin bij één concrete, aantoonbare keuze of functie in PROJECTCODE en noem het bestand/onderdeel als dat zichtbaar is. " +
-                "Benoem kort welke waarden of belangen kunnen botsen en wie de gevolgen kan ervaren. " +
-                "Stel één open, niet-sturende vraag die de student uitnodigt verschillende perspectieven, gevolgen of een lastige afweging te onderzoeken. " +
-                "Vraag NIET naar definities, ontbrekende technische kennis of het herkennen van beveiligingsmaatregelen; geef geen quiz, oordeel of oplossing. " +
-                "Gebruik KENNISBANK uitsluitend als aanvullende ethische lens, nooit als bewijs over de code; vermeld als er geen relevant fragment is. " +
-                "Geef kort dit formaat:\n" +
-                "PROJECTKEUZE: <concrete codekeuze en mogelijk ethisch spanningsveld>\n" +
-                "SOCRATISCHE VRAAG: <één vraag die eigen afweging stimuleert>\n" +
-                "KENNISBANK: <relevant principe of 'Geen relevant fragment gevonden.'>\n" +
-                "Verzin geen codefeiten.";
+                cancellationToken,
+                includeKnowledgebase: false);
+            var prompt = "Je bent een vriendelijke Nederlandse socratische begeleider die de student uitnodigt ethisch na te denken over het project; je toetst geen kennis. " +
+                "Gebruik uitsluitend de meegegeven PROJECTCODE. Verzin geen codefeiten en beweer niet dat iets onbeveiligd is zonder bewijs. " +
+                "Geef precies twee korte zinnen en stel exact één vraagteken: " +
+                "zin 1 noemt een concrete codekeuze met het bestand/onderdeel als dat zichtbaar is; zin 2 stelt één nieuwsgierige, open vraag over mogelijke gevolgen voor mensen, privacy, eerlijkheid of verantwoordelijkheid. " +
+                "Voeg geen tweede vraag of extra uitleg toe. Stel geen toetsvraag en vraag niet naar definities of ontbrekende technische kennis. Noem de kennisbank niet en geef geen oplossing.";
             if (!string.IsNullOrWhiteSpace(previousQuestion))
                 prompt += $" Stel niet dezelfde vraag als eerder; kies een andere ethische invalshoek. Eerdere vraag: {previousQuestion}";
 

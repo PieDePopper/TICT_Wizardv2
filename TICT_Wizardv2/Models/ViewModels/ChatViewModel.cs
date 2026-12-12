@@ -15,6 +15,7 @@ namespace TICT_Wizardv2.Models.ViewModels
         private string _status = "Project en kennisbank worden in de achtergrond geïndexeerd.";
         private string _message = string.Empty;
         private string _chatHistory = string.Empty;
+        private string _openingQuestion = string.Empty;
         private string _chatDisplayText = "Nog geen berichten. Stel een vraag om te beginnen.";
         private bool _isSending;
         private bool _isIndexing;
@@ -79,12 +80,17 @@ namespace TICT_Wizardv2.Models.ViewModels
                 {
                     var relevantContext = await _projectService.GetRelevantContextAsync(
                         userMessage,
-                        cancellationToken);
+                        cancellationToken,
+                        topN: 1);
+                    var conversationHistory = string.IsNullOrWhiteSpace(_openingQuestion)
+                        ? previousChatHistory
+                        : $"Ethische openingsvraag van TICT: {_openingQuestion}{Environment.NewLine}{Environment.NewLine}{previousChatHistory}";
                     var answer = await _chatService.SendQuestionAsync(
                         new Question { Id = Guid.NewGuid(), Value = userMessage },
                         relevantContext,
-                        previousChatHistory,
-                        cancellationToken);
+                        conversationHistory,
+                        cancellationToken,
+                        useFastModel: true);
                     AppendChatLine($"TICT: {answer.Value}");
                     Status = "Klaar voor een nieuwe vraag.";
                 }
@@ -111,9 +117,9 @@ namespace TICT_Wizardv2.Models.ViewModels
             Status = "De achtergrondworker maakt een ethische openingsvraag...";
             try
             {
-                var openingQuestion = await _backgroundWorker.GetEthicalOpeningQuestionAsync(cancellationToken);
-                AppendChatLine($"TICT — ethische reflectievraag: {openingQuestion}");
-                Status = "Denk samen met TICT na over de ethische keuzes in je project.";
+                _openingQuestion = await _backgroundWorker.GetEthicalOpeningQuestionAsync(cancellationToken);
+                AppendChatLine($"TICT — ethische reflectievraag: {_openingQuestion}");
+                Status = "Denk na over de ethische vraag en reageer in de chat.";
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
