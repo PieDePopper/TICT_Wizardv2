@@ -12,6 +12,8 @@ namespace TICT_Wizardv2.Services.ProjectService
             string question,
             CancellationToken cancellationToken = default,
             bool includeKnowledgebase = true,
-            int topN = 3);
+            int topN = 3,
+            bool requireOpenSolution = false);
+        Task<bool> HasOpenSolutionAsync(CancellationToken cancellationToken = default);
     }
 }

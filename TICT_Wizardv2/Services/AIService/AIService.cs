@@ -118,32 +118,96 @@ namespace TICT_Wizardv2.Services.AIService
             CancellationToken cancellationToken = default,
             bool useFastModel = false)
         {
-            var historyLimit = useFastModel ? 600 : 1000;
+            var historyLimit = useFastModel ? 3000 : 6000;
             var history = conversationHistory.Length <= historyLimit
                 ? conversationHistory
                 : conversationHistory[^historyLimit..];
+            var systemPrompt = "Je bent een behulpzame, beknopte assistent die studenten helpt helder na te denken over hun softwareprojecten. " +
+                "Antwoord in het Nederlands en ga in de eerste zin rechtstreeks in op de specifieke vraag of opdracht van de gebruiker. Beantwoord de vraag; vervang het antwoord niet door een algemene ethische vraag. " +
+                "Houd het antwoord onder de 60 woorden. Gebruik waar relevant bewijs uit de projectcode en verwijs waar mogelijk naar een bestand of onderdeel. " +
+                "Gebruik de kennisbank alleen als er een relevant fragment is, als ethisch perspectief en nooit als bewijs voor wat de code doet; benoem de kennisbank niet als er niets relevants is. " +
+                "Gebruik de startreflectie en eerdere berichten van de gebruiker en assistent om de context te begrijpen en vervolgvragen consistent te beantwoorden, niet alleen om verwijzingen te verduidelijken. " +
+                "Antwoord niet uitsluitend met 'dat weet ik niet' en weiger niet alleen omdat de context onvolledig is. Geef het nuttigste antwoord op basis van beschikbare aanwijzingen en algemene kennis, en maak duidelijk onderscheid tussen geverifieerde codefeiten en redelijke gevolgtrekkingen. " +
+                "Verzin geen feiten en presenteer aannames niet als feiten. Benoem een beperking alleen als die het antwoord wezenlijk beïnvloedt en geef zo nodig een nuttige vervolgstap. " +
+                "Je mag afsluiten met één korte, relevante open vraag als die de gebruiker helpt nadenken; forceer dit niet.";
+            var answerText = await GenerateTextAsync(
+                useFastModel ? FastModel : Model,
+                systemPrompt,
+                question.Value,
+                context,
+                history,
+                useFastModel ? 2048 : 4096,
+                useFastModel ? 80 : 96,
+                cancellationToken);
+
+            return new Answer
+            {
+                Id = Guid.NewGuid(),
+                QuestionId = question.Id,
+                Value = answerText,
+                CreatedAt = DateTime.Now
+            };
+        }
+
+        public async Task<Answer> GenerateOpeningQuestionAsync(
+            Question question,
+            string context,
+            string? previousQuestion,
+            CancellationToken cancellationToken = default)
+        {
+            var systemPrompt = "Je bent een socratische begeleider die een ethische openingsreflectie voor een student opstelt. Dit is een zelfstandig startbericht, geen antwoord op een gebruikersbericht. " +
+                "Antwoord in het Nederlands met precies twee korte zinnen en precies één vraagteken, zonder kopjes of extra uitleg. " +
+                "Gebruik uitsluitend de aangeleverde projectcode; verzin geen feiten en doe geen onbewezen beweringen. " +
+                "Zin 1 benoemt een specifieke, aantoonbare keuze in de code en vermeldt waar mogelijk het bestand of onderdeel. " +
+                "Zin 2 stelt één open, niet-sturende vraag over mogelijke gevolgen voor mensen, privacy, eerlijkheid of verantwoordelijkheid. " +
+                "Beantwoord de vraag niet, geef geen advies, noem de kennisbank niet en toets geen technische kennis. " +
+                "Als een eerdere openingsvraag is meegegeven, kies dan een andere codekeuze en ethische invalshoek.";
+            var previousQuestionContext = string.IsNullOrWhiteSpace(previousQuestion)
+                ? string.Empty
+                : $"Eerdere openingsvraag: {previousQuestion}";
+            var answerText = await GenerateTextAsync(
+                Model,
+                systemPrompt,
+                question.Value,
+                context,
+                previousQuestionContext,
+                4096,
+                96,
+                cancellationToken);
+
+            return new Answer
+            {
+                Id = Guid.NewGuid(),
+                QuestionId = question.Id,
+                Value = answerText,
+                CreatedAt = DateTime.Now
+            };
+        }
+
+        private async Task<string> GenerateTextAsync(
+            string model,
+            string systemPrompt,
+            string userPrompt,
+            string context,
+            string conversationHistory,
+            int contextLength,
+            int maxTokens,
+            CancellationToken cancellationToken)
+        {
             var request = new
             {
-                model = useFastModel ? FastModel : Model,
+                model,
                 messages = new[]
                 {
                     new
                     {
                         role = "system",
-                        content = "Je bent een Nederlandse socratische begeleider die de student helpt ethisch na te denken, geen feitenquiz of code-examen. " +
-                            "Houd elk antwoord kort en gebruik precies deze drie onderdelen, elk op een eigen regel:\n" +
-                            "PROJECT: <korte reactie op de student, gekoppeld aan een aantoonbaar codefragment/bestand>\n" +
-                            "KENNISBANK: <één relevant principe en hoe het hierbij past, of 'Geen relevant fragment gevonden.'>\n" +
-                            "DENKVRAAG: <hoogstens één korte, open vraag die de student helpt zelf waarden, betrokkenen of gevolgen af te wegen>\n" +
-                            "Gebruik geen toetsvragen of definities en leg de morele conclusie niet voor de student vast. " +
-                            "Baseer projectuitspraken alleen op PROJECTCODE; gebruik KENNISBANK alleen als ethische lens, nooit als bewijs over de code. " +
-                            "Als de context iets niet aantoont, benoem dat kort. Gebruik eerdere conversatie alleen om verwijzingen te begrijpen.\n\n" +
-                            $"BRONFRAGMENTEN:\n{context}\n\nEERDERE CONVERSATIE:\n{history}"
+                        content = $"{systemPrompt}\n\nPROJECTCODE EN KENNISBANKCONTEXT:\n{context}\n\nEERDERE GESPREK:\n{conversationHistory}"
                     },
                     new
                     {
                         role = "user",
-                        content = question.Value
+                        content = userPrompt
                     }
                 },
                 stream = false,
@@ -151,8 +215,8 @@ namespace TICT_Wizardv2.Services.AIService
                 keep_alive = "30m",
                 options = new
                 {
-                    num_ctx = useFastModel ? 2048 : 4096,
-                    num_predict = useFastModel ? 128 : 192
+                    num_ctx = contextLength,
+                    num_predict = maxTokens
                 }
             };
 
@@ -171,16 +235,9 @@ namespace TICT_Wizardv2.Services.AIService
 
             var result = await response.Content.ReadFromJsonAsync<OllamaResponse>(
                 cancellationToken: cancellationToken);
-            if (string.IsNullOrWhiteSpace(result?.Message?.Content))
-                throw new InvalidOperationException("Ollama returned an empty answer.");
-
-            return new Answer
-            {
-                Id = Guid.NewGuid(),
-                QuestionId = question.Id,
-                Value = result.Message.Content,
-                CreatedAt = DateTime.Now
-            };
+            return string.IsNullOrWhiteSpace(result?.Message?.Content)
+                ? throw new InvalidOperationException("Ollama returned an empty answer.")
+                : result.Message.Content;
         }
 
         private class OllamaResponse

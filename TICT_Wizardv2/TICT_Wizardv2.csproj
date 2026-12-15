@@ -40,6 +40,9 @@
 	<ItemGroup>
 	  <EmbeddedResource Include="Views/ChatWindow.xaml" LogicalName="TICT_Wizardv2.Views.ChatWindow.xaml" />
 	  <Page Remove="Views/ChatWindow.xaml" />
+	  <None Include="Images/tict.png">
+		<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+	  </None>
 	</ItemGroup>
 
 	<ItemGroup>

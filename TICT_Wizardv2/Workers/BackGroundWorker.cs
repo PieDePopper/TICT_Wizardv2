@@ -96,23 +96,11 @@ namespace TICT_Wizardv2.Workers
             var context = await _projectService.GetRelevantContextAsync(
                 "security privacy personal data authentication authorization password access control logging encryption consent",
                 cancellationToken,
-                includeKnowledgebase: false);
-            var prompt = "Je bent een vriendelijke Nederlandse socratische begeleider die de student uitnodigt ethisch na te denken over het project; je toetst geen kennis. " +
-                "Gebruik uitsluitend de meegegeven PROJECTCODE. Verzin geen codefeiten en beweer niet dat iets onbeveiligd is zonder bewijs. " +
-                "Geef precies twee korte zinnen en stel exact één vraagteken: " +
-                "zin 1 noemt een concrete codekeuze met het bestand/onderdeel als dat zichtbaar is; zin 2 stelt één nieuwsgierige, open vraag over mogelijke gevolgen voor mensen, privacy, eerlijkheid of verantwoordelijkheid. " +
-                "Voeg geen tweede vraag of extra uitleg toe. Stel geen toetsvraag en vraag niet naar definities of ontbrekende technische kennis. Noem de kennisbank niet en geef geen oplossing.";
-            if (!string.IsNullOrWhiteSpace(previousQuestion))
-                prompt += $" Stel niet dezelfde vraag als eerder; kies een andere ethische invalshoek. Eerdere vraag: {previousQuestion}";
-
-            var answer = await _chatService.SendQuestionAsync(
-                new Question
-                {
-                    Id = Guid.NewGuid(),
-                    Value = prompt
-                },
+                includeKnowledgebase: false,
+                requireOpenSolution: true);
+            var answer = await _chatService.GenerateOpeningQuestionAsync(
                 context,
-                string.Empty,
+                previousQuestion,
                 cancellationToken);
 
             _ethicalQuestionCompletion.TrySetResult(answer.Value);
@@ -136,33 +124,27 @@ namespace TICT_Wizardv2.Workers
         {
             try
             {
-                try
-                {
-                    await ReindexNowAsync(cancellationToken);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception exception)
-                {
-                    _logger.LogError(exception, "Initial project and knowledgebase indexing failed.");
-                }
-
                 var previousQuestion = (string?)null;
+                var hasGeneratedQuestion = false;
+                var nextQuestionCheckAt = DateTime.Now;
                 var nextIndexAt = GetNextDailyIndexTime(DateTime.Now);
-                _logger.LogInformation("Waiting one minute before generating the first ethical question.");
-                await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
-                var nextQuestionAt = DateTime.Now;
+
                 while (!cancellationToken.IsCancellationRequested)
                 {
-                    var nextRunAt = nextQuestionAt < nextIndexAt ? nextQuestionAt : nextIndexAt;
-                    var delay = nextRunAt - DateTime.Now;
-                    if (delay > TimeSpan.Zero)
-                        await Task.Delay(delay, cancellationToken);
+                    var waitUntil = hasGeneratedQuestion ? nextQuestionCheckAt : DateTime.Now;
+                    var remaining = waitUntil - DateTime.Now;
+                    if (remaining > TimeSpan.Zero)
+                        await Task.Delay(remaining, cancellationToken);
 
-                    var now = DateTime.Now;
-                    if (now >= nextIndexAt)
+                    var solutionIsOpen = await _projectService.HasOpenSolutionAsync(cancellationToken);
+                    if (!solutionIsOpen)
+                    {
+                        _logger.LogInformation("No solution is open; checking again in 10 seconds.");
+                        await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
+                        continue;
+                    }
+
+                    if (!hasGeneratedQuestion || DateTime.Now >= nextIndexAt)
                     {
                         try
                         {
@@ -174,31 +156,30 @@ namespace TICT_Wizardv2.Workers
                         }
                         catch (Exception exception)
                         {
-                            _logger.LogError(exception, "Scheduled project and knowledgebase indexing failed.");
+                            _logger.LogError(exception, "Project and knowledgebase indexing before reflection question failed.");
                         }
 
                         nextIndexAt = GetNextDailyIndexTime(DateTime.Now);
                     }
 
-                    if (now >= nextQuestionAt)
+                    try
                     {
-                        try
-                        {
-                            previousQuestion = await GenerateEthicalOpeningQuestionAsync(
-                                previousQuestion,
-                                cancellationToken);
-                        }
-                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                        {
-                            break;
-                        }
-                        catch (Exception exception)
-                        {
-                            _logger.LogError(exception, "Generating the ethical question failed.");
-                            _ethicalQuestionCompletion.TrySetException(exception);
-                        }
-
-                        nextQuestionAt = DateTime.Now.AddMinutes(30);
+                        previousQuestion = await GenerateEthicalOpeningQuestionAsync(
+                            previousQuestion,
+                            cancellationToken);
+                        hasGeneratedQuestion = true;
+                        nextQuestionCheckAt = DateTime.Now.AddHours(1);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception exception)
+                    {
+                        _logger.LogError(exception, "Generating the ethical question failed.");
+                        _ethicalQuestionCompletion.TrySetException(exception);
+                        hasGeneratedQuestion = true;
+                        nextQuestionCheckAt = DateTime.Now.AddHours(1);
                     }
                 }
             }

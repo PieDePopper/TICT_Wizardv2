@@ -13,5 +13,10 @@ namespace TICT_Wizardv2.Services.ChatService
             string conversationHistory,
             CancellationToken cancellationToken = default,
             bool useFastModel = false);
+
+        Task<Answer> GenerateOpeningQuestionAsync(
+            string context,
+            string? previousQuestion,
+            CancellationToken cancellationToken = default);
     }
 }

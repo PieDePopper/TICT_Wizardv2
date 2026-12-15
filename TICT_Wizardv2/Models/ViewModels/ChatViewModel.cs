@@ -1,4 +1,6 @@
-﻿using System.Runtime.Serialization;
+﻿using System.Collections.ObjectModel;
+using System.Runtime.Serialization;
+using System.Windows;
 using Microsoft.VisualStudio.Extensibility.UI;
 using TICT_Wizardv2.Services.ChatService;
 using TICT_Wizardv2.Services.ProjectService;
@@ -16,12 +18,14 @@ namespace TICT_Wizardv2.Models.ViewModels
         private string _message = string.Empty;
         private string _chatHistory = string.Empty;
         private string _openingQuestion = string.Empty;
-        private string _chatDisplayText = "Nog geen berichten. Stel een vraag om te beginnen.";
         private bool _isSending;
         private bool _isIndexing;
         private bool _canSend;
         private bool _canReindex = true;
         private bool _isInputEnabled = true;
+
+        [DataMember]
+        public string LogoSource { get; }
 
         public ChatViewModel(
             IProjectService projectService,
@@ -31,6 +35,11 @@ namespace TICT_Wizardv2.Models.ViewModels
             _projectService = projectService;
             _chatService = chatService;
             _backgroundWorker = backgroundWorker;
+
+            var assemblyDirectory = Path.GetDirectoryName(typeof(ChatViewModel).Assembly.Location)
+                ?? AppContext.BaseDirectory;
+            var logoPath = Path.Combine(assemblyDirectory, "Images", "tict.png");
+            LogoSource = new Uri(logoPath).AbsoluteUri;
 
             ReindexCommand = new AsyncCommand(async (parameter, context, cancellationToken) =>
             {
@@ -60,7 +69,8 @@ namespace TICT_Wizardv2.Models.ViewModels
                     return;
 
                 ChatHistory = string.Empty;
-                ChatDisplayText = "Nog geen berichten. TICT stelt een ethische startvraag...";
+                Messages.Clear();
+                Status = "Nieuw gesprek gestart.";
                 await InitializeAsync(cancellationToken);
             });
 
@@ -84,7 +94,7 @@ namespace TICT_Wizardv2.Models.ViewModels
                         topN: 1);
                     var conversationHistory = string.IsNullOrWhiteSpace(_openingQuestion)
                         ? previousChatHistory
-                        : $"Ethische openingsvraag van TICT: {_openingQuestion}{Environment.NewLine}{Environment.NewLine}{previousChatHistory}";
+                        : $"{previousChatHistory}{Environment.NewLine}{Environment.NewLine}Ethische startreflectie: {_openingQuestion}";
                     var answer = await _chatService.SendQuestionAsync(
                         new Question { Id = Guid.NewGuid(), Value = userMessage },
                         relevantContext,
@@ -136,7 +146,19 @@ namespace TICT_Wizardv2.Models.ViewModels
             ChatHistory = string.IsNullOrEmpty(ChatHistory)
                 ? line
                 : $"{ChatHistory}{Environment.NewLine}{Environment.NewLine}{line}";
-            ChatDisplayText = ChatHistory;
+
+            var isUser = line.StartsWith("U:", StringComparison.Ordinal);
+            var sender = isUser ? "Jij" : "TICT";
+            var separatorIndex = line.IndexOf(':');
+            var text = separatorIndex >= 0
+                ? line[(separatorIndex + 1)..].Trim()
+                : line.StartsWith("TICT —", StringComparison.Ordinal)
+                    ? line[6..].Trim()
+                    : line;
+            Messages.Add(new ChatMessageViewModel(
+                sender,
+                text,
+                isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left));
         }
 
         [DataMember]
@@ -167,11 +189,7 @@ namespace TICT_Wizardv2.Models.ViewModels
         }
 
         [DataMember]
-        public string ChatDisplayText
-        {
-            get => _chatDisplayText;
-            private set => SetProperty(ref _chatDisplayText, value);
-        }
+        public ObservableCollection<ChatMessageViewModel> Messages { get; } = new();
 
         [DataMember]
         public bool IsSending
@@ -225,5 +243,25 @@ namespace TICT_Wizardv2.Models.ViewModels
             get => _status;
             private set => SetProperty(ref _status, value);
         }
+    }
+
+    [DataContract]
+    internal sealed class ChatMessageViewModel
+    {
+        public ChatMessageViewModel(string sender, string text, HorizontalAlignment alignment)
+        {
+            Sender = sender;
+            Text = text;
+            Alignment = alignment;
+        }
+
+        [DataMember]
+        public string Sender { get; }
+
+        [DataMember]
+        public string Text { get; }
+
+        [DataMember]
+        public HorizontalAlignment Alignment { get; }
     }
 }

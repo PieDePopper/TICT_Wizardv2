@@ -175,6 +175,9 @@ namespace TICT_Wizardv2.Services.ProjectService
             return embeddingPath;
         }
 
+        public async Task<bool> HasOpenSolutionAsync(CancellationToken cancellationToken = default) =>
+            !string.IsNullOrWhiteSpace(await GetSolutionPathAsync(cancellationToken));
+
         private async Task<string?> GetSolutionPathAsync(CancellationToken cancellationToken)
         {
             var workspaces = _extensibility.Workspaces();
@@ -220,9 +223,13 @@ namespace TICT_Wizardv2.Services.ProjectService
             string question,
             CancellationToken cancellationToken = default,
             bool includeKnowledgebase = true,
-            int topN = 3)
+            int topN = 3,
+            bool requireOpenSolution = false)
         {
             var solutionPath = await GetSolutionPathAsync(cancellationToken);
+            if (requireOpenSolution && string.IsNullOrWhiteSpace(solutionPath))
+                throw new InvalidOperationException("No solution is currently open.");
+
             Models.Project? project;
             if (!string.IsNullOrWhiteSpace(solutionPath))
             {

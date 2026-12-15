@@ -40,5 +40,26 @@ namespace TICT_Wizardv2.Services.ChatService
 
             return answer;
         }
+
+        public async Task<Answer> GenerateOpeningQuestionAsync(
+            string context,
+            string? previousQuestion,
+            CancellationToken cancellationToken = default)
+        {
+            var question = new Question
+            {
+                Id = Guid.NewGuid(),
+                Value = "Genereer de ethische openingsvraag."
+            };
+            var answer = await _aiService.GenerateOpeningQuestionAsync(
+                question,
+                context,
+                previousQuestion,
+                cancellationToken);
+
+            question.Answer = answer;
+            answer.Question = question;
+            return answer;
+        }
     }
 }
