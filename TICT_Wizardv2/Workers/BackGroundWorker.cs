@@ -168,7 +168,7 @@ namespace TICT_Wizardv2.Workers
                             previousQuestion,
                             cancellationToken);
                         hasGeneratedQuestion = true;
-                        nextQuestionCheckAt = DateTime.Now.AddHours(1);
+                        nextQuestionCheckAt = DateTime.Now.AddMinutes(2);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {

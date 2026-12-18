@@ -92,13 +92,10 @@ namespace TICT_Wizardv2.Models.ViewModels
                         userMessage,
                         cancellationToken,
                         topN: 1);
-                    var conversationHistory = string.IsNullOrWhiteSpace(_openingQuestion)
-                        ? previousChatHistory
-                        : $"{previousChatHistory}{Environment.NewLine}{Environment.NewLine}Ethische startreflectie: {_openingQuestion}";
                     var answer = await _chatService.SendQuestionAsync(
                         new Question { Id = Guid.NewGuid(), Value = userMessage },
                         relevantContext,
-                        conversationHistory,
+                        previousChatHistory,
                         cancellationToken,
                         useFastModel: true);
                     AppendChatLine($"TICT: {answer.Value}");
