@@ -17,6 +17,7 @@ namespace TICT_Wizardv2.Services.ChatService
         Task<Answer> GenerateOpeningQuestionAsync(
             string context,
             string? previousQuestion,
+            string focusTopic,
             CancellationToken cancellationToken = default);
     }
 }

@@ -18,6 +18,7 @@ namespace TICT_Wizardv2.Models.ViewModels
         private string _message = string.Empty;
         private string _chatHistory = string.Empty;
         private string _openingQuestion = string.Empty;
+        private int _chatGeneration;
         private bool _isSending;
         private bool _isIndexing;
         private bool _canSend;
@@ -35,6 +36,7 @@ namespace TICT_Wizardv2.Models.ViewModels
             _projectService = projectService;
             _chatService = chatService;
             _backgroundWorker = backgroundWorker;
+            _backgroundWorker.EthicalOpeningQuestionGenerated += OnEthicalOpeningQuestionGenerated;
 
             var assemblyDirectory = Path.GetDirectoryName(typeof(ChatViewModel).Assembly.Location)
                 ?? AppContext.BaseDirectory;
@@ -68,10 +70,11 @@ namespace TICT_Wizardv2.Models.ViewModels
                 if (_isSending)
                     return;
 
+                _chatGeneration++;
+                _openingQuestion = string.Empty;
                 ChatHistory = string.Empty;
                 Messages.Clear();
-                Status = "Nieuw gesprek gestart.";
-                await InitializeAsync(cancellationToken);
+                Status = "Gesprek gewist.";
             });
 
             SendMessageCommand = new AsyncCommand(async (parameter, context, cancellationToken) =>
@@ -121,10 +124,15 @@ namespace TICT_Wizardv2.Models.ViewModels
 
         public async Task InitializeAsync(CancellationToken cancellationToken = default)
         {
+            var chatGeneration = _chatGeneration;
             Status = "De achtergrondworker maakt een ethische openingsvraag...";
             try
             {
-                _openingQuestion = await _backgroundWorker.GetEthicalOpeningQuestionAsync(cancellationToken);
+                var openingQuestion = await _backgroundWorker.GetEthicalOpeningQuestionAsync(cancellationToken);
+                if (chatGeneration != _chatGeneration)
+                    return;
+
+                _openingQuestion = openingQuestion;
                 AppendChatLine($"TICT — ethische reflectievraag: {_openingQuestion}");
                 Status = "Denk na over de ethische vraag en reageer in de chat.";
             }
@@ -136,6 +144,25 @@ namespace TICT_Wizardv2.Models.ViewModels
             {
                 Status = $"De ethische openingsvraag kon niet worden gemaakt: {exception.Message}";
             }
+        }
+
+        private void OnEthicalOpeningQuestionGenerated(string question)
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is not null && !dispatcher.CheckAccess())
+            {
+                _ = dispatcher.BeginInvoke(new Action(() => AppendOpeningQuestion(question)));
+                return;
+            }
+
+            AppendOpeningQuestion(question);
+        }
+
+        private void AppendOpeningQuestion(string question)
+        {
+            _openingQuestion = question;
+            AppendChatLine($"TICT — ethische reflectievraag: {question}");
+            Status = "Denk na over de ethische vraag en reageer in de chat.";
         }
 
         private void AppendChatLine(string line)

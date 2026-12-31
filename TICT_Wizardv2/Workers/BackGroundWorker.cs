@@ -8,6 +8,15 @@ namespace TICT_Wizardv2.Workers
 {
     public sealed class BackGroundWorker : IDisposable
     {
+        private static readonly (string Theme, string SearchTerms)[] OpeningQuestionFocuses =
+        {
+            ("privacy and personal data", "privacy personal data consent data collection storage"),
+            ("accessibility and inclusion", "accessibility interface usability screen reader language inclusion"),
+            ("transparency and user understanding", "transparency notification explanation user information communication"),
+            ("user autonomy and control", "user control choice opt out defaults automation recommendations"),
+            ("accountability and error handling", "accountability errors logging responsibility monitoring recovery")
+        };
+
         private readonly IProjectService _projectService;
         private readonly ApplicationDbContext _dbContext;
         private readonly ILogger<BackGroundWorker> _logger;
@@ -18,6 +27,8 @@ namespace TICT_Wizardv2.Workers
         private readonly TaskCompletionSource<string> _ethicalQuestionCompletion =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private Task? _runTask;
+
+        public event Action<string>? EthicalOpeningQuestionGenerated;
 
         internal BackGroundWorker(
             IProjectService projectService,
@@ -91,19 +102,25 @@ namespace TICT_Wizardv2.Workers
 
         private async Task<string> GenerateEthicalOpeningQuestionAsync(
             string? previousQuestion,
+            int questionIndex,
             CancellationToken cancellationToken)
         {
+            var focus = OpeningQuestionFocuses[questionIndex % OpeningQuestionFocuses.Length];
             var context = await _projectService.GetRelevantContextAsync(
-                "security privacy personal data authentication authorization password access control logging encryption consent",
+                focus.SearchTerms,
                 cancellationToken,
                 includeKnowledgebase: false,
+                topN: 2,
                 requireOpenSolution: true);
             var answer = await _chatService.GenerateOpeningQuestionAsync(
                 context,
                 previousQuestion,
+                focus.Theme,
                 cancellationToken);
 
-            _ethicalQuestionCompletion.TrySetResult(answer.Value);
+            if (!_ethicalQuestionCompletion.TrySetResult(answer.Value))
+                EthicalOpeningQuestionGenerated?.Invoke(answer.Value);
+
             try
             {
                 await _showEthicalQuestionPopupAsync(answer.Value, cancellationToken);
@@ -125,6 +142,7 @@ namespace TICT_Wizardv2.Workers
             try
             {
                 var previousQuestion = (string?)null;
+                var openingQuestionIndex = 0;
                 var hasGeneratedQuestion = false;
                 var nextQuestionCheckAt = DateTime.Now;
                 var nextIndexAt = GetNextDailyIndexTime(DateTime.Now);
@@ -166,7 +184,9 @@ namespace TICT_Wizardv2.Workers
                     {
                         previousQuestion = await GenerateEthicalOpeningQuestionAsync(
                             previousQuestion,
+                            openingQuestionIndex,
                             cancellationToken);
+                        openingQuestionIndex++;
                         hasGeneratedQuestion = true;
                         nextQuestionCheckAt = DateTime.Now.AddMinutes(2);
                     }

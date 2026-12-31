@@ -202,6 +202,7 @@ namespace TICT_Wizardv2.Services.AIService
             Question question,
             string context,
             string? previousQuestion,
+            string focusTopic,
             CancellationToken cancellationToken = default)
         {
 
@@ -233,9 +234,12 @@ namespace TICT_Wizardv2.Services.AIService
                 "Do not suggest that there is only one correct ethical answer. " +
                 "Do not answer the question yourself or provide a solution. " +
 
-                "VARIATION: " +
-                "If a previous opening question is provided, choose a different project element or ethical perspective. " +
-                "Avoid repeating the same ethical dilemma or asking essentially the same question. " +
+                $"REQUIRED FOCUS FOR THIS QUESTION: {focusTopic}. Choose a concrete, observable project element related to this focus. " +
+                "VARIATION — IMPORTANT: " +
+                "If a previous opening question is provided, treat it as a strict exclusion: do not paraphrase it, reuse its central idea, or ask about the same ethical dilemma. " +
+                "Choose a different observable project element AND a different ethical perspective from the previous question whenever the code supports it. " +
+                "Also change the stakeholder or potential impact being considered; changing only the wording is not enough. " +
+                "Before finalizing, compare your draft with the previous question and replace it if the topic or reflection is substantially similar. " +
 
                 "If no concrete design choice can be identified, formulate a thoughtful question about an observable part of the project without inventing details. " +
 

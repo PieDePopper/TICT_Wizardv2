@@ -44,6 +44,7 @@ namespace TICT_Wizardv2.Services.ChatService
         public async Task<Answer> GenerateOpeningQuestionAsync(
             string context,
             string? previousQuestion,
+            string focusTopic,
             CancellationToken cancellationToken = default)
         {
             var question = new Question
@@ -55,6 +56,7 @@ namespace TICT_Wizardv2.Services.ChatService
                 question,
                 context,
                 previousQuestion,
+                focusTopic,
                 cancellationToken);
 
             question.Answer = answer;

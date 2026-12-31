@@ -81,10 +81,9 @@ namespace TICT_Wizardv2.Commands
                     token),
                 workerDbContext,
                 NullLogger<BackGroundWorker>.Instance);
-            backgroundWorker.Start();
-
             content = new ChatWindow(projectService, chatService, backgroundWorker);
             _ = content.InitializeAsync(CancellationToken.None);
+            backgroundWorker.Start();
             return Task.CompletedTask;
         }
 

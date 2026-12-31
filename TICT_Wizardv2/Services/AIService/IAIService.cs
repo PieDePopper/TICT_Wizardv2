@@ -25,6 +25,7 @@ namespace TICT_Wizardv2.Services.AIService
             Question question,
             string context,
             string? previousQuestion,
+            string focusTopic,
             CancellationToken cancellationToken = default);
     }
 }
